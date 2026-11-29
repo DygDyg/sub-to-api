@@ -27,8 +27,8 @@ jobs:
       - name: Check
         run: npm run check
 
-      - name: Package
-        run: npm run package
+      - name: Package Windows and Linux
+        run: npm run package:all
         env:
           SUB_TO_API_VERSION: ${{ github.ref_name }}
 
@@ -38,7 +38,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $archive = Get-ChildItem release\SubToAPI-*-win-x64.zip | Select-Object -First 1
-          if (-not $archive) { throw "Release archive was not created" }
+          $win = Get-ChildItem release\SubToAPI-*-win-x64.zip | Select-Object -First 1
+          $linux = Get-ChildItem release\SubToAPI-*-linux-x64.tar.gz | Select-Object -First 1
+          if (-not $win) { throw "Windows release archive was not created" }
+          if (-not $linux) { throw "Linux release archive was not created" }
           if (-not (Test-Path release\SHA256SUMS.txt)) { throw "SHA256SUMS.txt was not created" }
-          gh release create $env:RELEASE_TAG $archive.FullName release\SHA256SUMS.txt --title "SubToAPI $env:RELEASE_TAG" --notes-file release\RELEASE_NOTES.txt
+          $sums = Get-Content release\SHA256SUMS.txt -Raw
+          if ($sums -notmatch [regex]::Escape($win.Name)) { throw "SHA256SUMS.txt missing Windows archive" }
+          if ($sums -notmatch [regex]::Escape($linux.Name)) { throw "SHA256SUMS.txt missing Linux archive" }
+          gh release create $env:RELEASE_TAG `
+            $win.FullName `
+            $linux.FullName `
+            release\SHA256SUMS.txt `
+            --title "SubToAPI $env:RELEASE_TAG" `
+            --notes-file release\RELEASE_NOTES.txt

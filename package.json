@@ -12,6 +12,9 @@
     "dev": "node --watch src/cli.js",
     "check": "node --check src/cli.js && node --test",
     "package": "node scripts/build-portable.mjs",
+    "package:linux": "node scripts/build-portable-linux.mjs",
+    "package:all": "npm run package && npm run package:linux && node scripts/merge-release-checksums.mjs",
+    "merge:checksums": "node scripts/merge-release-checksums.mjs",
     "deploy": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/deploy-release.ps1"
   },
   "devDependencies": {

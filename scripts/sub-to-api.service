@@ -1,0 +1,28 @@
+[Unit]
+Description=SubToAPI OpenAI-compatible gateway
+After=network.target
+# Keep this unit separate from x-ui / xray. Do not share WorkingDirectory or ports.
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sub-to-api
+ExecStart=/opt/sub-to-api/sub-to-api --no-tray
+Restart=on-failure
+RestartSec=5
+# Marker so updater.sh prefers systemctl restart after in-place updates.
+Environment=SUB_TO_API_SYSTEMD=1
+Environment=SUB_TO_API_NO_TRAY=1
+# Optional: expose beyond localhost (also set API keys in the UI).
+# Environment=SUB_TO_API_EXPOSURE=internet
+# Environment=SUB_TO_API_PORT=8787
+# Environment=SUB_TO_API_HOST=0.0.0.0
+
+# Do not touch x-ui paths. Bound this service to its own tree only.
+ReadWritePaths=/opt/sub-to-api
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

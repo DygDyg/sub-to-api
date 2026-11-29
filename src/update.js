@@ -10,9 +10,29 @@ export const UPDATE_REPO = 'DygDyg/sub-to-api'
 export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 export const FIRST_CHECK_DELAY_MS = 30_000
 const MIN_RECHECK_MS = 10 * 60 * 1000
-const ASSET_PATTERN = /^SubToAPI-.+-win-x64\.zip$/
 const SUMS_NAME = 'SHA256SUMS.txt'
-export const PACKAGE_FILES = ['sub-to-api.exe', 'updater.exe', 'tray.ps1', 'update.ps1']
+
+/** @param {NodeJS.Platform} [platform] */
+export function updatePlatform(platform = process.platform) {
+  if (platform === 'linux') return 'linux'
+  if (platform === 'win32') return 'win'
+  return 'unsupported'
+}
+
+/** @param {NodeJS.Platform} [platform] */
+export function assetPattern(platform = process.platform) {
+  if (updatePlatform(platform) === 'linux') return /^SubToAPI-.+-linux-x64\.tar\.gz$/
+  return /^SubToAPI-.+-win-x64\.zip$/
+}
+
+/** Файлы, без которых портативный архив этой платформы не принимается. */
+export function packageFiles(platform = process.platform) {
+  if (updatePlatform(platform) === 'linux') return ['sub-to-api', 'updater.sh', 'start.sh']
+  return ['sub-to-api.exe', 'updater.exe', 'tray.ps1', 'update.ps1']
+}
+
+/** @deprecated используйте packageFiles(); оставлено для совместимости тестов Windows. */
+export const PACKAGE_FILES = packageFiles('win32')
 
 export function updaterArgs({ pid, source, target, port, settings, launchArgs = [] }) {
   return [
@@ -46,10 +66,12 @@ export function compareVersions(a, b) {
   return left.prerelease ? -1 : 1
 }
 
-export function pickAssets(release) {
+/** @param {{ assets?: unknown }} release @param {NodeJS.Platform} [platform] */
+export function pickAssets(release, platform = process.platform) {
   const assets = Array.isArray(release?.assets) ? release.assets : []
+  const pattern = assetPattern(platform)
   return {
-    archive: assets.find((asset) => ASSET_PATTERN.test(asset?.name ?? '')),
+    archive: assets.find((asset) => pattern.test(asset?.name ?? '')),
     sums: assets.find((asset) => asset?.name === SUMS_NAME),
   }
 }
@@ -87,7 +109,9 @@ export class Updater {
     this.appDir = options.appDir ?? (isSea() ? dirname(process.execPath) : undefined)
     this.currentVersion = options.currentVersion ?? APP_VERSION
     this.repo = options.repo ?? UPDATE_REPO
-    this.supported = options.supported ?? isSea()
+    this.platform = options.platform ?? process.platform
+    const portable = updatePlatform(this.platform) !== 'unsupported'
+    this.supported = options.supported ?? (isSea() && portable)
     this.fetch = options.fetch ?? globalThis.fetch
     this.enabled = options.enabled ?? (async () => true)
     /** Флаги запуска, с которыми приложение перезапустится после обновления. */
@@ -164,7 +188,7 @@ export class Updater {
       const release = await response.json()
       const version = String(release.tag_name ?? '').replace(/^v/, '')
       if (!parseVersion(version)) throw new Error(`Непонятная версия релиза: ${release.tag_name}`)
-      const { archive, sums } = pickAssets(release)
+      const { archive, sums } = pickAssets(release, this.platform)
       this.release = {
         version,
         tag: release.tag_name,
@@ -231,7 +255,7 @@ export class Updater {
   }
 
   /**
-   * Скачивает и распаковывает релиз, затем запускает updater.exe и вызывает exit().
+   * Скачивает и распаковывает релиз, затем запускает платформенный updater и вызывает exit().
    * @param {{ pid: number, port: number, exit: () => void | Promise<void> }} options
    */
   async install({ pid, port, exit }) {
@@ -249,34 +273,20 @@ export class Updater {
       const bytes = await this.#download(archive.url)
       const actual = sha256(bytes)
       if (actual !== expected) throw new Error('Контрольная сумма архива не совпала')
-      const zip = join(this.workDir, archive.name)
-      await writeFile(zip, bytes)
+      const archivePath = join(this.workDir, archive.name)
+      await writeFile(archivePath, bytes)
       const extractDir = join(this.workDir, 'extract')
       await mkdir(extractDir, { recursive: true })
-      const tar = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
-      const unpacked = spawnSync(existsSync(tar) ? tar : 'tar.exe', ['-xf', zip, '-C', extractDir], { windowsHide: true })
+      const tar = this.#tarExecutable()
+      const unpacked = spawnSync(tar, ['-xf', archivePath, '-C', extractDir], { windowsHide: true })
       if (unpacked.status !== 0) throw new Error(`Не удалось распаковать архив: ${unpacked.stderr?.toString() || unpacked.status}`)
       const source = join(extractDir, 'SubToAPI')
-      for (const name of PACKAGE_FILES) {
+      for (const name of packageFiles(this.platform)) {
         if (!existsSync(join(source, name))) throw new Error(`В архиве нет ${name}`)
       }
       this.state = 'installing'
       await mkdir(this.dir, { recursive: true })
-      await appendFile(join(this.dir, 'update.log'), `${new Date().toISOString()} launching updater.exe\n`, 'utf8')
-      const executable = join(source, 'updater.exe')
-      const child = spawn(executable, updaterArgs({
-        pid,
-        source,
-        target: this.appDir,
-        port,
-        settings: this.dir,
-        launchArgs: this.launchArgs,
-      }), { detached: true, stdio: 'ignore', windowsHide: true, cwd: source })
-      await new Promise((resolve, reject) => {
-        child.once('spawn', resolve)
-        child.once('error', reject)
-      })
-      child.unref()
+      await this.#launchUpdater(source, pid, port)
       setTimeout(() => { Promise.resolve(exit()).catch(() => process.exit(0)) }, 300).unref?.()
       return { ok: true, version: this.release.version }
     } catch (error) {
@@ -284,5 +294,42 @@ export class Updater {
       this.error = error instanceof Error ? error.message : String(error)
       throw Object.assign(new Error(this.error), { status: 500 })
     }
+  }
+
+  #tarExecutable() {
+    if (process.platform !== 'win32') return 'tar'
+    const tar = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    return existsSync(tar) ? tar : 'tar.exe'
+  }
+
+  async #launchUpdater(source, pid, port) {
+    const args = updaterArgs({
+      pid,
+      source,
+      target: this.appDir,
+      port,
+      settings: this.dir,
+      launchArgs: this.launchArgs,
+    })
+    const platform = updatePlatform(this.platform)
+    if (platform === 'linux') {
+      const script = join(source, 'updater.sh')
+      await appendFile(join(this.dir, 'update.log'), `${new Date().toISOString()} launching updater.sh\n`, 'utf8')
+      const child = spawn('bash', [script, ...args], { detached: true, stdio: 'ignore', cwd: source, env: process.env })
+      await new Promise((resolve, reject) => {
+        child.once('spawn', resolve)
+        child.once('error', reject)
+      })
+      child.unref()
+      return
+    }
+    await appendFile(join(this.dir, 'update.log'), `${new Date().toISOString()} launching updater.exe\n`, 'utf8')
+    const executable = join(source, 'updater.exe')
+    const child = spawn(executable, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: source })
+    await new Promise((resolve, reject) => {
+      child.once('spawn', resolve)
+      child.once('error', reject)
+    })
+    child.unref()
   }
 }

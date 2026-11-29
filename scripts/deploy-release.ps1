@@ -69,7 +69,7 @@ try {
     Invoke-Checked npm @('version', $Version, '--no-git-tag-version')
     $versionUpdated = $true
     Invoke-Checked npm @('run', 'check')
-    Invoke-Checked npm @('run', 'package')
+    Invoke-Checked npm @('run', 'package:all')
 
     $readme = Get-Content (Join-Path $repoRoot 'release/SubToAPI/README.txt') -TotalCount 1
     if ($readme -ne "SubToAPI $Version") { throw "Portable folder has unexpected version: $readme" }
@@ -77,7 +77,17 @@ try {
     if (-not (Test-Path $exePath)) { throw 'Portable executable was not created' }
     $archivePath = Join-Path $repoRoot "release/SubToAPI-$Version-win-x64.zip"
     if (-not (Test-Path $archivePath)) { throw 'Versioned release archive was not created' }
-    if (-not (Test-Path (Join-Path $repoRoot 'release/SHA256SUMS.txt'))) { throw 'Archive checksum file was not created' }
+    $linuxReadme = Get-Content (Join-Path $repoRoot 'release/SubToAPI-linux/README.txt') -TotalCount 1
+    if ($linuxReadme -ne "SubToAPI $Version (linux-x64)") { throw "Linux portable folder has unexpected version: $linuxReadme" }
+    $linuxBin = Join-Path $repoRoot 'release/SubToAPI-linux/sub-to-api'
+    if (-not (Test-Path $linuxBin)) { throw 'Linux portable executable was not created' }
+    $linuxArchivePath = Join-Path $repoRoot "release/SubToAPI-$Version-linux-x64.tar.gz"
+    if (-not (Test-Path $linuxArchivePath)) { throw 'Versioned Linux release archive was not created' }
+    $sumsPath = Join-Path $repoRoot 'release/SHA256SUMS.txt'
+    if (-not (Test-Path $sumsPath)) { throw 'Archive checksum file was not created' }
+    $sums = Get-Content $sumsPath -Raw
+    if ($sums -notmatch [regex]::Escape("SubToAPI-$Version-win-x64.zip")) { throw 'SHA256SUMS.txt missing Windows archive' }
+    if ($sums -notmatch [regex]::Escape("SubToAPI-$Version-linux-x64.tar.gz")) { throw 'SHA256SUMS.txt missing Linux archive' }
 
     Invoke-Checked git @('add', 'package.json', 'package-lock.json')
     Invoke-Checked git @('commit', '-m', "Release $Version")
@@ -88,8 +98,10 @@ try {
     Invoke-Checked git @('push', 'origin', $tag)
 
     Write-Host "Release $Version pushed. GitHub Actions will build and publish the release."
-    Write-Host "Local portable folder: $repoRoot\release\SubToAPI"
-    Write-Host "Local archive: $archivePath"
+    Write-Host "Local Windows folder: $repoRoot\release\SubToAPI"
+    Write-Host "Local Windows archive: $archivePath"
+    Write-Host "Local Linux folder: $repoRoot\release\SubToAPI-linux"
+    Write-Host "Local Linux archive: $linuxArchivePath"
 }
 catch {
     if (-not $commitCreated -and $versionUpdated) {

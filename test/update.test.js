@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PACKAGE_FILES, Updater, compareVersions, parseSums, pickAssets, updaterArgs } from '../src/update.js'
+import { PACKAGE_FILES, Updater, assetPattern, compareVersions, packageFiles, parseSums, pickAssets, updaterArgs } from '../src/update.js'
 
 function release(tag, assets = []) {
   return {
@@ -16,6 +16,7 @@ function release(tag, assets = []) {
 }
 
 const zipAsset = (version) => ({ name: `SubToAPI-${version}-win-x64.zip`, browser_download_url: `https://example.test/${version}.zip`, size: 10 })
+const linuxAsset = (version) => ({ name: `SubToAPI-${version}-linux-x64.tar.gz`, browser_download_url: `https://example.test/${version}.tar.gz`, size: 10 })
 const sumsAsset = { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.test/SHA256SUMS.txt' }
 
 function jsonResponse(status, body) {
@@ -24,6 +25,9 @@ function jsonResponse(status, body) {
 
 test('portable package requires updater.exe and passes updater arguments separately', () => {
   assert.deepEqual(PACKAGE_FILES, ['sub-to-api.exe', 'updater.exe', 'tray.ps1', 'update.ps1'])
+  assert.deepEqual(packageFiles('linux'), ['sub-to-api', 'updater.sh', 'start.sh'])
+  assert.match('SubToAPI-0.4.24-linux-x64.tar.gz', assetPattern('linux'))
+  assert.doesNotMatch('SubToAPI-0.4.24-win-x64.zip', assetPattern('linux'))
   assert.deepEqual(updaterArgs({
     pid: 123,
     source: 'C:\\Temp Folder\\extract\\SubToAPI',
@@ -51,9 +55,11 @@ test('versions compare by numbers and prereleases are older', () => {
 })
 
 test('release assets and checksum list are recognised', () => {
-  const { archive, sums } = pickAssets(release('v0.3.0', [{ name: 'other.txt' }, zipAsset('0.3.0'), sumsAsset]))
+  const assets = [{ name: 'other.txt' }, zipAsset('0.3.0'), linuxAsset('0.3.0'), sumsAsset]
+  const { archive, sums } = pickAssets(release('v0.3.0', assets), 'win32')
   assert.equal(archive.name, 'SubToAPI-0.3.0-win-x64.zip')
   assert.equal(sums.name, 'SHA256SUMS.txt')
+  assert.equal(pickAssets(release('v0.3.0', assets), 'linux').archive.name, 'SubToAPI-0.3.0-linux-x64.tar.gz')
   const hash = 'a'.repeat(64)
   const list = parseSums(`${hash}  SubToAPI-0.3.0-win-x64.zip\r\n${'B'.repeat(64)} *other.zip\nbroken line\n`)
   assert.equal(list.get('SubToAPI-0.3.0-win-x64.zip'), hash)

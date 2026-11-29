@@ -2,6 +2,7 @@ node_modules/
 settings/
 src/settings/
 dist/
+dist-linux/
 release/
 *.log
 *.tmp
