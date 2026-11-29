@@ -7,7 +7,7 @@ import { isSea, getAsset } from 'node:sea'
 import { chatCompletionToCanonical, collectChatCompletion, writeChatStream } from '../openai/translate.js'
 import { APP_VERSION } from '../version.js'
 import { complexityOf, normalizeComplexity } from '../complexity.js'
-import { API_KEY_SCOPES, allowedByExposure, apiKeyRequired, apiKeyScopeOf, apiKeysOf, canReachSettings, hostFor, isInternetAddress, lanAddresses, normalizeExposure, normalizeSettingsKeyScope, settingsExposureOf, settingsKeyMustBeSet, settingsKeyRequired, widerExposure } from '../network.js'
+import { API_KEY_SCOPES, allowedByExposure, apiKeyRequired, apiKeyScopeOf, apiKeysOf, canReachSettings, hostFor, isInternetAddress, lanAddresses, normalizeExposure, normalizeSettingsKeyScope, publicAddresses, settingsExposureOf, settingsKeyMustBeSet, settingsKeyRequired, widerExposure } from '../network.js'
 import { DIRECT, normalizeProxyValue, testProxy } from '../proxy.js'
 import { faviconSite, loadFavicon } from './favicon.js'
 
@@ -107,6 +107,7 @@ async function handleAdmin(service, store, runtime, hooks, url, request, respons
     overview.settings.settingsKeyScope = normalizeSettingsKeyScope(runtime.settingsKeyScope)
     overview.settings.url = originFor(request, runtime.port)
     overview.settings.lanAddresses = lanAddresses()
+    overview.settings.publicAddresses = publicAddresses()
     overview.version = APP_VERSION
     return send(response, 200, overview)
   }

@@ -704,6 +704,29 @@
             <h1 class="h3 mb-1">Документация</h1>
             <p class="text-body-secondary mb-0">OpenAI-совместимый адрес для других программ. Подойдёт любой ключ из списка. Нужен ли он, зависит от адреса: только из интернета, ещё и из локальной сети или везде. Передайте его в <code>Authorization: Bearer …</code> или <code>x-api-key</code>.</p>
           </div>
+          <div class="card shadow-sm mb-3">
+            <div class="card-body">
+              <div class="row g-3 align-items-end">
+                <div class="col-md-4">
+                  <label class="form-label" for="docs-host-mode">Адрес в примерах API</label>
+                  <select id="docs-host-mode" class="form-select">
+                    <option value="localhost">Localhost (127.0.0.1)</option>
+                    <option value="lan">Локальная сеть</option>
+                    <option value="external">Внешний</option>
+                  </select>
+                </div>
+                <div class="col-md-4" id="docs-host-pick-wrap" hidden>
+                  <label class="form-label" for="docs-host-pick">IP сервера</label>
+                  <select id="docs-host-pick" class="form-select"></select>
+                </div>
+                <div class="col-md-4" id="docs-host-custom-wrap" hidden>
+                  <label class="form-label" for="docs-host-custom">Внешний IP или домен</label>
+                  <input id="docs-host-custom" class="form-control" placeholder="82.26.151.125" spellcheck="false" autocomplete="off">
+                </div>
+              </div>
+              <p id="docs-host-note" class="text-body-secondary small mb-0 mt-3"></p>
+            </div>
+          </div>
           <div class="input-group url-line mb-4">
             <a id="docs-base" class="form-control font-monospace" href="/v1" target="_blank" rel="noopener">/v1</a>
             <button type="button" class="btn btn-outline-secondary btn-icon" data-copy-target="docs-base" title="Копировать" aria-label="Копировать"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5h10"/></svg></button>

@@ -68,23 +68,17 @@ function applyTheme(theme) {
     : '<svg viewBox="0 0 24 24"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg>'
 }
 
+/** @type {any} */
+let docsSettingsCache = null
+
 async function load({ refreshUsage = false } = {}) {
   const seq = ++journalSeq
   const overview = await api('/api/overview')
-  const origin = location.origin || overview.settings.url
-  const base = `${origin}/v1`
-  document.querySelector('#base-url').textContent = base
-  setLink('#docs-base', base)
-  setLink('#link-models', `${base}/models`)
-  setLink('#link-chat', `${base}/chat/completions`)
-  setLink('#link-images', `${base}/images/generations`)
-  setLink('#link-videos', `${base}/videos`)
-  setLink('#link-usage', `${origin}/api/usage`)
-  setLink('#docs-settings', settingsPageLink(location.origin, overview.settings.settingsKey))
-  document.querySelector('#docs-settings-note').textContent = overview.settings.settingsKey
-    ? 'Добавьте к адресу страницы параметр settings и ключ. Ссылка уже собрана. Из интернета замените хост на внешний адрес и оставьте ?settings=.'
-    : 'Сначала задайте ключ настроек. Затем откройте страницу как адрес/?settings=ключ.'
-  document.querySelector('#curl-example').textContent = curlExample(base, overview.settings.apiKeys?.[0]?.key || overview.settings.apiKey)
+  docsSettingsCache = overview.settings
+  const pageBase = `${(location.origin || overview.settings.url).replace(/\/$/, '')}/v1`
+  document.querySelector('#base-url').textContent = pageBase
+  syncDocsHostControls(overview.settings)
+  applyDocsLinks(overview.settings)
   renderTiersPrompt(overview.settings)
   document.querySelector('#port').value = overview.settings.port
   document.querySelector('#exposure').value = overview.settings.exposure || 'localhost'
@@ -2037,7 +2031,7 @@ async function renderTiersPrompt(settings) {
   const box = document.querySelector('#tiers-prompt')
   if (!box) return
   const guide = (await api('/api/model-tiers').catch(() => ({}))).instructions
-  const base = (location.origin || settings.url || '').replace(/\/$/, '')
+  const base = docsOrigin(settings).replace(/\/$/, '')
   const real = document.querySelector('#prompt-real-keys')?.checked
   const apiKey = real ? (settings.apiKeys?.[0]?.key || settings.apiKey || '<API_KEY>') : '<API_KEY>'
   const settingsKey = real ? (settings.settingsKey || '<SETTINGS_KEY>') : '<SETTINGS_KEY>'
@@ -2047,6 +2041,143 @@ async function renderTiersPrompt(settings) {
   // в instructions уже есть «Порядок работы»; запасной текст — только если сервер его не вернул
   box.textContent = body || PROMPT_STEPS.replaceAll('{BASE}', base).replaceAll('{API_KEY}', apiKey).replaceAll('{SETTINGS_KEY}', settingsKey)
 }
+
+function docsHostMode() {
+  const saved = localStorage.getItem('docs-host-mode')
+  return ['localhost', 'lan', 'external'].includes(saved) ? saved : 'localhost'
+}
+
+function docsListenPort(settings) {
+  return Number(settings?.effectivePort || settings?.port || currentPagePort()) || 8787
+}
+
+function docsOrigin(settings) {
+  const mode = docsHostMode()
+  const port = docsListenPort(settings)
+  const proto = location.protocol === 'https:' ? 'https' : 'http'
+  if (mode === 'localhost') return `${proto}://127.0.0.1:${port}`
+  if (mode === 'lan') {
+    const ips = settings?.lanAddresses ?? []
+    const saved = localStorage.getItem('docs-host-lan') || ''
+    const ip = ips.includes(saved) ? saved : ips[0]
+    return ip ? `${proto}://${formatHost(ip)}:${port}` : `${proto}://127.0.0.1:${port}`
+  }
+  const publics = settings?.publicAddresses ?? []
+  const custom = (localStorage.getItem('docs-host-external') || '').trim()
+  const saved = localStorage.getItem('docs-host-public') || ''
+  const host = publics.includes(saved) ? saved : (custom || publics[0] || '')
+  return host ? `${proto}://${formatHost(host)}:${port}` : `${proto}://<внешний-адрес>:${port}`
+}
+
+function formatHost(host) {
+  const value = String(host || '').trim()
+  if (!value) return value
+  if (value.includes(':') && !value.startsWith('[')) return `[${value}]`
+  return value
+}
+
+function applyDocsLinks(settings) {
+  const origin = docsOrigin(settings)
+  const base = `${origin}/v1`
+  setLink('#docs-base', base)
+  setLink('#link-models', `${base}/models`)
+  setLink('#link-chat', `${base}/chat/completions`)
+  setLink('#link-images', `${base}/images/generations`)
+  setLink('#link-videos', `${base}/videos`)
+  setLink('#link-usage', `${origin}/api/usage`)
+  setLink('#docs-settings', settingsPageLink(origin, settings.settingsKey))
+  document.querySelector('#docs-settings-note').textContent = settings.settingsKey
+    ? 'Добавьте к адресу страницы параметр settings и ключ. Ссылка уже собрана под выбранный адрес.'
+    : 'Сначала задайте ключ настроек. Затем откройте страницу как адрес/?settings=ключ.'
+  document.querySelector('#curl-example').textContent = curlExample(base, settings.apiKeys?.[0]?.key || settings.apiKey)
+  const status = document.querySelector('#video-status')
+  if (status) status.textContent = `GET ${base}/videos/{id}`
+}
+
+function syncDocsHostControls(settings) {
+  const modeSelect = document.querySelector('#docs-host-mode')
+  const pickWrap = document.querySelector('#docs-host-pick-wrap')
+  const pick = document.querySelector('#docs-host-pick')
+  const customWrap = document.querySelector('#docs-host-custom-wrap')
+  const custom = document.querySelector('#docs-host-custom')
+  const note = document.querySelector('#docs-host-note')
+  if (!modeSelect) return
+
+  const mode = docsHostMode()
+  modeSelect.value = mode
+  const lan = settings?.lanAddresses ?? []
+  const publics = settings?.publicAddresses ?? []
+
+  pickWrap.hidden = true
+  customWrap.hidden = true
+  pick.replaceChildren()
+
+  if (mode === 'localhost') {
+    note.textContent = 'В примерах будет 127.0.0.1 — удобно при SSH-туннеле или запуске на этом же компьютере.'
+    return
+  }
+
+  if (mode === 'lan') {
+    if (!lan.length) {
+      note.textContent = 'Адресов локальной сети на сервере не найдено. Проверьте, что сервер слушает не только localhost.'
+      return
+    }
+    pickWrap.hidden = false
+    const saved = localStorage.getItem('docs-host-lan') || ''
+    const selected = lan.includes(saved) ? saved : lan[0]
+    for (const ip of lan) pick.add(new Option(ip, ip, ip === selected, ip === selected))
+    localStorage.setItem('docs-host-lan', selected)
+    note.textContent = lan.length > 1 ? 'Выберите IP из локальной сети сервера.' : `Локальный адрес сервера: ${selected}.`
+    return
+  }
+
+  // external
+  customWrap.hidden = false
+  custom.value = localStorage.getItem('docs-host-external') || ''
+  if (publics.length) {
+    pickWrap.hidden = false
+    const saved = localStorage.getItem('docs-host-public') || ''
+    const selected = publics.includes(saved) ? saved : (custom.value.trim() ? '' : publics[0])
+    pick.add(new Option('Из поля справа / вручную', '', !selected, !selected))
+    for (const ip of publics) pick.add(new Option(ip, ip, ip === selected, ip === selected))
+    if (selected) localStorage.setItem('docs-host-public', selected)
+    else localStorage.removeItem('docs-host-public')
+    note.textContent = 'Внешний IP с сетевого интерфейса сервера или свой адрес/домен в поле справа.'
+    return
+  }
+  note.textContent = custom.value.trim()
+    ? 'Используется указанный внешний адрес.'
+    : 'На интерфейсах сервера публичный IP не найден — введите внешний IP или домен вручную.'
+}
+
+function refreshDocsFromControls() {
+  if (!docsSettingsCache) return
+  syncDocsHostControls(docsSettingsCache)
+  applyDocsLinks(docsSettingsCache)
+  renderTiersPrompt(docsSettingsCache).catch(() => undefined)
+}
+
+document.querySelector('#docs-host-mode')?.addEventListener('change', (event) => {
+  localStorage.setItem('docs-host-mode', event.currentTarget.value)
+  refreshDocsFromControls()
+})
+document.querySelector('#docs-host-pick')?.addEventListener('change', (event) => {
+  const mode = docsHostMode()
+  const value = event.currentTarget.value
+  if (mode === 'lan') localStorage.setItem('docs-host-lan', value)
+  else if (value) localStorage.setItem('docs-host-public', value)
+  else localStorage.removeItem('docs-host-public')
+  refreshDocsFromControls()
+})
+document.querySelector('#docs-host-custom')?.addEventListener('input', (event) => {
+  localStorage.setItem('docs-host-external', event.currentTarget.value.trim())
+  localStorage.removeItem('docs-host-public')
+  const pick = document.querySelector('#docs-host-pick')
+  if (pick && [...pick.options].some((option) => option.value === '')) pick.value = ''
+  if (!docsSettingsCache) return
+  applyDocsLinks(docsSettingsCache)
+  renderTiersPrompt(docsSettingsCache).catch(() => undefined)
+})
 document.querySelector('#prompt-real-keys')?.addEventListener('change', (event) => {
   if (event.currentTarget.checked && !document.querySelector('#settings-key').value) {
     event.currentTarget.checked = false

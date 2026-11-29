@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { format } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { isSea } from 'node:sea'
-import { hostFor, lanAddresses, normalizeExposure, normalizeSettingsKeyScope, settingsExposureOf, widerExposure } from './network.js'
+import { hostFor, lanAddresses, normalizeExposure, normalizeSettingsKeyScope, publicAddresses, settingsExposureOf, widerExposure } from './network.js'
 import { clearRuntime, writeRuntime } from './runtime.js'
 import { APP_DIR, Store } from './storage/store.js'
 import { ProviderRegistry } from './gateway/registry.js'
@@ -112,6 +112,7 @@ function printAddresses(host, port) {
   console.log(`SubToAPI: http://${local}:${port}`)
   if (local !== host) {
     for (const ip of lanAddresses()) console.log(`SubToAPI (сеть): http://${ip}:${port}`)
+    for (const ip of publicAddresses()) console.log(`SubToAPI (внешний): http://${ip}:${port}`)
   }
 }
 

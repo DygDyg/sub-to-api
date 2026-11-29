@@ -113,12 +113,23 @@ export function isPrivate(address) {
   return ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80:')
 }
 
+/** IPv4-адреса локальной сети (не loopback). */
 export function lanAddresses() {
+  return interfaceIpv4().filter((ip) => isPrivate(ip) && !isLoopback(ip))
+}
+
+/** Публичные IPv4 на сетевых интерфейсах сервера (не LAN и не loopback). */
+export function publicAddresses() {
+  return interfaceIpv4().filter((ip) => !isPrivate(ip))
+}
+
+function interfaceIpv4() {
   const addresses = []
   for (const entries of Object.values(networkInterfaces())) {
     for (const entry of entries ?? []) {
-      if (entry.family === 'IPv4' && !entry.internal) addresses.push(entry.address)
+      const v4 = entry.family === 'IPv4' || entry.family === 4
+      if (v4 && !entry.internal) addresses.push(entry.address)
     }
   }
-  return addresses
+  return [...new Set(addresses)]
 }
