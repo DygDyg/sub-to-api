@@ -103,6 +103,7 @@ function usageOf(event) {
     prompt_tokens: prompt,
     completion_tokens: completion,
     total_tokens: prompt + completion,
+    ...(Number.isFinite(event.actualCost) && event.actualCost >= 0 ? { cost: event.actualCost, ...(event.currency && event.currency !== 'USD' ? { cost_currency: event.currency } : {}) } : {}),
     ...(cached || written ? { prompt_tokens_details: { ...(cached ? { cached_tokens: cached } : {}), ...(written ? { cache_write_tokens: written } : {}) } } : {}),
   }
 }

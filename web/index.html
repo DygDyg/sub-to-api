@@ -44,6 +44,7 @@
     .side-meter { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: .1rem .35rem; margin-top: .4rem; font-size: .72rem; }
     .side-meter span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bs-secondary-color); }
     .side-reset { grid-column: 2; white-space: nowrap; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
+    .side-meter .side-meter-money { white-space: normal; overflow-wrap: anywhere; }
     .side-meter strong { grid-column: 3; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .side-meter .progress { grid-column: 1 / -1; height: 4px; }
     nav.tabs .nav-link { display: flex; align-items: center; gap: .5rem; width: 100%; }
@@ -295,6 +296,12 @@
               <div>
                 <label class="form-label" for="custom-key">API key</label>
                 <input id="custom-key" class="form-control" type="password" autocomplete="off" spellcheck="false">
+              </div>
+              <div id="custom-management-wrap">
+                <label class="form-label" for="custom-management-key">Ключ для баланса <span class="text-body-secondary">(необязательно)</span></label>
+                <input id="custom-management-key" class="form-control" type="password" autocomplete="off" spellcheck="false">
+                <div class="form-text">Для API вроде OpenRouter: отдельный management key, если обычный ключ не отдаёт баланс через <code>/credits</code>. Обладает повышенными правами.</div>
+                <label id="custom-clear-management-wrap" class="form-check mt-2" hidden><input id="custom-clear-management" class="form-check-input" type="checkbox"> Удалить сохранённый ключ баланса</label>
               </div>
               <div class="row g-3">
                 <div class="col-md-6">

@@ -798,6 +798,11 @@ export class GatewayService {
     const cacheReadTokens = usage?.cacheReadTokens ?? 0
     const cacheWriteTokens = usage?.cacheWriteTokens ?? 0
     const cost = requestCost(route.publicModel, { input: inputTokens, output: outputTokens, cacheRead: cacheReadTokens, cacheWrite: cacheWriteTokens })
+    const actualCost = Number.isFinite(usage?.actualCost) && usage.actualCost >= 0 ? usage.actualCost : null
+    const actualCurrency = typeof usage?.currency === 'string' && usage.currency ? usage.currency : 'USD'
+    const costLabel = actualCost !== null
+      ? `списали ${moneyLabel(actualCost, actualCurrency)}${cost && actualCurrency === 'USD' ? ` (наша оценка ${cost.label})` : ''}`
+      : cost ? cost.label : ''
     await this.store.update(async (state) => {
       state.requests.unshift({
         id,
@@ -813,7 +818,8 @@ export class GatewayService {
         request: clip(request.messages.map(messageText).filter(Boolean).join('\n\n')),
         response: clip(answer.join('')),
         ...(Number.isFinite(inputTokens) ? { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } : {}),
-        ...(cost ? { cost: cost.label } : {}),
+        ...(actualCost !== null ? { actualCost, actualCurrency } : {}),
+        ...(costLabel ? { cost: costLabel } : {}),
       })
       if (state.settings.saveFullRequest) {
         const requestText = request.messages.map(messageText).filter(Boolean).join('\n\n')
@@ -830,6 +836,8 @@ export class GatewayService {
         output: outputTokens,
         cacheRead: cacheReadTokens,
         cacheWrite: cacheWriteTokens,
+        ...(actualCost !== null ? { actualCost, actualCurrency } : {}),
+        ...(cost ? { estimatedCost: cost.amount } : {}),
       })
     }).catch(() => undefined)
   }
@@ -859,6 +867,12 @@ function loggedRequests(state) {
 
 const POOL_COOLDOWN_MS = 2 * 60 * 1000
 const QUOTA_COOLDOWN_MS = 15 * 60 * 1000
+/** @param {number} amount @param {string} currency */
+function moneyLabel(amount, currency) {
+  const sign = currency === 'USD' ? '$' : currency === 'RUB' ? '₽' : ` ${currency}`
+  return `${amount.toFixed(amount > 0 && amount < 0.1 ? 4 : 2)}${sign}`
+}
+
 const QUOTA_TEXT = /usage.?limit|quota|rate.?limit|limit (reached|exceeded)|too many requests|insufficient|credits?|лимит/i
 
 /** Ошибку можно обойти другой моделью пула: сбой, перегрузка, квота, нет доступа. Ошибки самого запроса — нельзя. */

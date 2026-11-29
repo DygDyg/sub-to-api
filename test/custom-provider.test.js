@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { CustomApiProvider, anthropicBody, normalizeCustomProvider, openAIBody, streamOpenAI } from '../src/providers/custom.js'
+import { CustomApiProvider, anthropicBody, normalizeCustomProvider, openAIBody, publicCustomProvider, streamOpenAI } from '../src/providers/custom.js'
 import { detectCustomUsage } from '../src/providers/custom-usage.js'
 import { Store } from '../src/storage/store.js'
 import { ProviderRegistry } from '../src/gateway/registry.js'
@@ -50,6 +50,26 @@ test('OpenAI stream yields text, accumulated tool calls and usage', async () => 
   assert.equal(events[2].arguments, '{"q":"x"}')
   assert.equal(events[3].cacheReadTokens, 1)
   assert.equal(events[4].finishReason, 'tool_calls')
+})
+
+test('OpenAI stream passes the billed cost from the provider usage', async () => {
+  const events = []
+  for await (const event of streamOpenAI(sse([
+    { choices: [{ delta: { content: 'hi' } }] },
+    { usage: { prompt_tokens: 5, completion_tokens: 2, cost: 0.00042, currency: 'USD' } },
+  ]))) events.push(event)
+  const usage = events.find((event) => event.type === 'usage')
+  assert.equal(usage.actualCost, 0.00042)
+  assert.equal(usage.currency, 'USD')
+
+  const ruble = []
+  for await (const event of streamOpenAI(sse([{ usage: { prompt_tokens: 1, completion_tokens: 1, cost_request: 0.13, currency: 'RUB' } }]))) ruble.push(event)
+  assert.equal(ruble.find((event) => event.type === 'usage').actualCost, 0.13)
+  assert.equal(ruble.find((event) => event.type === 'usage').currency, 'RUB')
+
+  const plain = []
+  for await (const event of streamOpenAI(sse([{ usage: { prompt_tokens: 1, completion_tokens: 1 } }]))) plain.push(event)
+  assert.equal('actualCost' in plain.find((event) => event.type === 'usage'), false)
 })
 
 test('OpenAI body forwards the prompt cache key only when caching is on', () => {
@@ -212,6 +232,63 @@ test('custom provider auto-detects and saves usage mode without exposing the key
     server.close()
     await once(server, 'close')
   }
+})
+
+test('compatible /key and /credits usage works on any Base URL', async () => {
+  const calls = []
+  const config = normalizeCustomProvider({ id: 'router', baseUrl: 'https://router.example.com/api/v1/', apiKey: 'sk-chat', managementKey: 'sk-management', headers: { Authorization: 'override' } })
+  const provider = new CustomApiProvider(null, config, {
+    fetch: async (url, init) => {
+      calls.push([url, init.headers.authorization, init.redirect])
+      if (url.endsWith('/balance')) return new Response('{}', { status: 404 })
+      return jsonResponse({ data: url.endsWith('/credits') ? { total_credits: 40, total_usage: 19.75 } : { limit: 10, limit_remaining: 2.5, limit_reset: 'monthly', usage: 50 } })
+    },
+  })
+  const detected = await detectCustomUsage(provider)
+  assert.equal(detected.mode, 'openrouter')
+  assert.deepEqual(detected.snapshot.balance, { amount: 20.25, unit: '$' })
+  assert.deepEqual(detected.snapshot.windows, [{ kind: 'other', scope: 'Лимит ключа · месяц', limit: 10, remaining: 2.5, usedPercent: 75, unit: '$' }])
+  assert.deepEqual(calls.filter((call) => call[2] === 'error'), [
+    ['https://router.example.com/api/v1/key', 'Bearer sk-chat', 'error'],
+    ['https://router.example.com/api/v1/credits', 'Bearer sk-management', 'error'],
+  ])
+  assert.equal(provider.headers().authorization, 'Bearer sk-chat')
+  const publicConfig = publicCustomProvider(config)
+  assert.equal(publicConfig.hasManagementKey, true)
+  assert.equal(publicConfig.managementKey, undefined)
+  assert.equal(JSON.stringify(publicConfig).includes('sk-management'), false)
+  assert.equal(normalizeCustomProvider({ ...config, managementKey: '', clearManagementKey: true }, config).managementKey, '')
+  assert.equal(normalizeCustomProvider({ ...config, baseUrl: 'https://other.example.com/v1' }, config).managementKey, 'sk-management')
+})
+
+test('compatible /key omits unlimited bars and notes missing management key', async () => {
+  const config = normalizeCustomProvider({ id: 'router', baseUrl: 'https://router.example.com/api/v1', apiKey: 'sk-chat', usageMode: 'openrouter' })
+  const calls = []
+  const provider = new CustomApiProvider(null, config, {
+    fetch: async (url) => {
+      calls.push(url)
+      if (url.endsWith('/credits')) return new Response('{}', { status: 403 })
+      return jsonResponse({ data: { limit: null, limit_remaining: null, usage: 5 } })
+    },
+  })
+  const usage = await provider.usage()
+  assert.deepEqual(usage.windows, [])
+  assert.equal(usage.balance, undefined)
+  assert.match(usage.balanceNote, /management key/)
+  assert.deepEqual(calls, ['https://router.example.com/api/v1/key', 'https://router.example.com/api/v1/credits'])
+})
+
+test('compatible /key keeps the bar if management key lacks access', async () => {
+  const config = normalizeCustomProvider({ id: 'router', baseUrl: 'https://router.example.com/api/v1', apiKey: 'sk-chat', managementKey: 'sk-management', usageMode: 'openrouter' })
+  const provider = new CustomApiProvider(null, config, {
+    fetch: async (url) => url.endsWith('/credits')
+      ? new Response('{}', { status: 403 })
+      : jsonResponse({ data: { limit: 10, limit_remaining: 0 } }),
+  })
+  const usage = await provider.usage()
+  assert.equal(usage.error, undefined)
+  assert.match(usage.notice, /403/)
+  assert.equal(usage.windows[0].usedPercent, 100)
 })
 
 function jsonResponse(payload) {

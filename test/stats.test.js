@@ -36,3 +36,22 @@ test('stats keep cache reads and writes inside input and survive old rows', () =
   assert.equal(old.cacheRead, 0)
   assert.equal(old.cacheWrite, 0)
 })
+
+test('stats accumulate billed cost and estimate the provider coefficient', () => {
+  const now = 1_000_000_000_000
+  let stats = recordUsage(undefined, { model: 'neural/gpt', provider: 'neural', keyLabel: '', input: 1000, output: 500, actualCost: 0.003, actualCurrency: 'USD', estimatedCost: 0.0015 }, now)
+  stats = recordUsage(stats, { model: 'neural/gpt', provider: 'neural', keyLabel: '', input: 1000, output: 500, actualCost: 0.003, actualCurrency: 'USD', estimatedCost: 0.0015 }, now)
+  stats = recordUsage(stats, { model: 'neural/rub', provider: 'neural', keyLabel: '', input: 10, output: 10, actualCost: 0.5, actualCurrency: 'RUB', estimatedCost: 0.01 }, now)
+  const models = buildStats(stats, [], { now }).models
+  const usd = models.find((model) => model.model === 'neural/gpt')
+  assert.equal(usd.actualCost, 0.006)
+  assert.equal(usd.estimatedCost, 0.003)
+  assert.equal(usd.coefficient, 2)
+  assert.equal(usd.actualCurrency, 'USD')
+  const rub = models.find((model) => model.model === 'neural/rub')
+  assert.equal(rub.coefficient, null)
+  stats = recordUsage(stats, { model: 'old/row', provider: 'codex', keyLabel: '', input: 5, output: 5 }, now)
+  const old = buildStats(stats, [], { now }).models.find((model) => model.model === 'old/row')
+  assert.equal(old.actualCost, 0)
+  assert.equal(old.coefficient, null)
+})

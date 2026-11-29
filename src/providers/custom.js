@@ -37,15 +37,20 @@ export function normalizeCustomProvider(input, previous) {
     .map((model) => String(model).trim()).filter(Boolean).slice(0, 500)
   const presented = typeof input?.apiKey === 'string' ? input.apiKey.trim() : ''
   const apiKey = presented && !presented.includes('…') ? presented : (previous?.apiKey ?? '')
+  const managementPresented = typeof input?.managementKey === 'string' ? input.managementKey.trim() : ''
+  const managementKey = input?.clearManagementKey === true
+    ? ''
+    : managementPresented && !managementPresented.includes('…') ? managementPresented : (previous?.managementKey ?? '')
   return {
     id,
     label: String(input?.label ?? '').trim().slice(0, 80) || id,
     protocol,
     baseUrl: baseUrl.href.replace(/\/+$/, ''),
     apiKey,
+    managementKey,
     headers,
     models: [...new Set(models)],
-    usageMode: input?.usageMode === undefined ? customUsageMode(previous?.usageMode) : customUsageMode(input.usageMode),
+    usageMode: customUsageMode(input?.usageMode === undefined ? previous?.usageMode : input.usageMode),
     promptCache: input?.promptCache === undefined ? previous?.promptCache !== false : input.promptCache !== false,
     enabled: input?.enabled === undefined ? previous?.enabled !== false : input.enabled !== false,
   }
@@ -53,7 +58,8 @@ export function normalizeCustomProvider(input, previous) {
 
 /** Конфиг для UI: ключ замаскирован. */
 export function publicCustomProvider(config) {
-  return { ...config, apiKey: maskKey(config.apiKey), hasKey: Boolean(config.apiKey) }
+  const { managementKey, ...publicConfig } = config
+  return { ...publicConfig, apiKey: maskKey(config.apiKey), hasKey: Boolean(config.apiKey), hasManagementKey: Boolean(managementKey) }
 }
 
 function maskKey(value) {
@@ -270,7 +276,25 @@ export async function* streamOpenAI(body, signal) {
   if (calls.size) finishReason = 'tool_calls'
   if (usage) {
     const cacheRead = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? 0
-    yield { type: 'usage', inputTokens: usage.prompt_tokens ?? 0, outputTokens: usage.completion_tokens ?? 0, cacheReadTokens: cacheRead, cacheWriteTokens: 0 }
+    const actualCost = numberOrNull(usage.cost ?? usage.cost_request)
+    yield {
+      type: 'usage',
+      inputTokens: usage.prompt_tokens ?? 0,
+      outputTokens: usage.completion_tokens ?? 0,
+      cacheReadTokens: cacheRead,
+      cacheWriteTokens: 0,
+      ...(actualCost !== null ? { actualCost, currency: costCurrency(usage) } : {}),
+    }
   }
   yield { type: 'done', finishReason }
+}
+
+function numberOrNull(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? number : null
+}
+
+function costCurrency(usage) {
+  const value = usage.cost_currency ?? usage.currency
+  return typeof value === 'string' && value.trim() ? value.trim().toUpperCase() : 'USD'
 }

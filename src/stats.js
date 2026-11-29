@@ -18,6 +18,8 @@ export function recordUsage(stats, event, now = Date.now()) {
   const output = finite(event.output)
   const cacheRead = Math.min(input, finite(event.cacheRead))
   const cacheWrite = Math.min(Math.max(0, input - cacheRead), finite(event.cacheWrite))
+  const actualCost = finite(event.actualCost)
+  const estimatedCost = finite(event.estimatedCost)
   const row = next.totals.find((item) => item.model === model && item.provider === provider && item.keyLabel === keyLabel)
   if (row) {
     row.input += input
@@ -25,8 +27,15 @@ export function recordUsage(stats, event, now = Date.now()) {
     row.cacheRead = finite(row.cacheRead) + cacheRead
     row.cacheWrite = finite(row.cacheWrite) + cacheWrite
     row.requests += 1
+    row.actualCost = finite(row.actualCost) + actualCost
+    row.estimatedCost = finite(row.estimatedCost) + estimatedCost
+    if (actualCost && event.actualCurrency) row.actualCurrency = String(event.actualCurrency)
   } else {
-    next.totals.push({ model, provider, keyLabel, input, output, cacheRead, cacheWrite, requests: 1 })
+    next.totals.push({
+      model, provider, keyLabel, input, output, cacheRead, cacheWrite, requests: 1,
+      actualCost, estimatedCost,
+      ...(actualCost && event.actualCurrency ? { actualCurrency: String(event.actualCurrency) } : {}),
+    })
   }
   if (input || output) next.recent.push({ at: now, model, provider, keyLabel, input, output, cacheRead, cacheWrite })
   const cutoff = now - STATS_RETAIN_MS
@@ -42,12 +51,15 @@ export function buildStats(stats = emptyUsageStats(), providers = [], { now = Da
   for (const item of totals) {
     if (key !== undefined && (item.keyLabel || '') !== key) continue
     const id = `${item.provider}\0${item.model}`
-    const row = rows.get(id) ?? { model: item.model, provider: item.provider, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0 }
+    const row = rows.get(id) ?? { model: item.model, provider: item.provider, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0, actualCost: 0, estimatedCost: 0, actualCurrency: '' }
     row.input += finite(item.input)
     row.output += finite(item.output)
     row.cacheRead += finite(item.cacheRead)
     row.cacheWrite += finite(item.cacheWrite)
     row.requests += finite(item.requests)
+    row.actualCost += finite(item.actualCost)
+    row.estimatedCost += finite(item.estimatedCost)
+    if (finite(item.actualCost) && item.actualCurrency) row.actualCurrency = String(item.actualCurrency)
     rows.set(id, row)
   }
   const models = [...rows.values()].map((row) => {
@@ -58,6 +70,9 @@ export function buildStats(stats = emptyUsageStats(), providers = [], { now = Da
       cacheRead,
       cacheWrite,
       total: row.input + row.output,
+      coefficient: row.estimatedCost > 0 && row.actualCost > 0 && row.actualCurrency === 'USD'
+        ? Math.round(row.actualCost / row.estimatedCost * 100) / 100
+        : null,
       windows: windowsFor(row, providers, recent, now, key),
     }
   }).sort((left, right) => right.total - left.total || left.model.localeCompare(right.model))

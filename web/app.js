@@ -359,9 +359,12 @@ async function loadCatalog(refresh = false) {
     api('/api/model-tiers').catch(() => ({ assigned: {} })),
   ])
   modelTiers = tiers.assigned ?? {}
-  catalogRows = catalog.data ?? []
+  const all = catalog.data ?? []
+  catalogRows = all.filter((model) => model.enabled !== false)
   if (!catalogRows.length) {
-    target.innerHTML = '<p class="text-body-secondary">Модели появятся после входа в провайдера</p>'
+    target.innerHTML = all.length
+      ? '<p class="text-body-secondary">Нет включённых моделей. Включите нужные на главной в настройках провайдера.</p>'
+      : '<p class="text-body-secondary">Модели появятся после входа в провайдера</p>'
     return
   }
   renderCatalog()
@@ -370,7 +373,7 @@ document.querySelector('#model-search').oninput = renderCatalog
 
 function renderCatalog() {
   const query = document.querySelector('#model-search').value.trim().toLowerCase()
-  const rows = catalogRows.filter((model) => `${model.id} ${model.name} ${model.description ?? ''}`.toLowerCase().includes(query))
+  const rows = catalogRows.filter((model) => model.enabled !== false && `${model.id} ${model.name} ${model.description ?? ''}`.toLowerCase().includes(query))
   const groups = new Map()
   for (const model of rows) {
     const id = providerOfModel(model.id)
@@ -447,7 +450,6 @@ function catalogItem(model) {
   const tags = [
     ['provider', providerMark(providerOfModel(model.id), model.provider), model.provider],
     [model.capability, model.capability === 'image' ? icon.image : model.capability === 'video' ? icon.video : icon.chat, model.capability === 'image' ? 'изображение' : model.capability === 'video' ? 'видео' : 'чат'],
-    model.enabled ? null : ['hidden', icon.hidden, 'скрыта'],
     model.contextWindow ? ['context', icon.context, `${Math.round(model.contextWindow / 1000)}K контекст`] : null,
     model.supportsImages ? ['vision', icon.vision, 'принимает изображения'] : null,
     model.supportsTools ? ['tools', icon.tools, 'инструменты'] : null,
@@ -602,8 +604,8 @@ async function renderSideLimits(usageRequest) {
     sideLimitsUpdated.removeAttribute('title')
   }
   scheduleLimitsRefresh()
-  const rows = (payload.providers ?? []).filter((provider) => provider.usage?.windows?.length)
-  const signature = rows.map((provider) => `${provider.id}:${provider.usage.windows.map((item) => `${item.kind}:${item.scope ?? ''}:${item.usedPercent}:${item.resetsAt ?? ''}:${item.used ?? ''}:${item.limit ?? ''}:${item.remaining ?? ''}`).join(',')}`).join('|')
+  const rows = (payload.providers ?? []).filter((provider) => provider.usage?.windows?.length || provider.usage?.balance || provider.usage?.balanceNote || provider.usage?.notice)
+  const signature = JSON.stringify(rows.map(({ id, label, usage }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice]))
   sideLimits.hidden = false
   sideLimitRows.hidden = !rows.length
   if (!rows.length) {
@@ -626,7 +628,20 @@ function sideLimit(provider) {
   label.innerHTML = `${providerMark(provider.id, provider.label)}<span>${escape(provider.label)}</span>`
   label.className = 'model-with-provider'
   name.append(label)
-  section.append(name, ...provider.usage.windows.map(sideMeter))
+  section.append(name)
+  if (provider.usage.balance) {
+    const balance = document.createElement('div')
+    balance.className = 'small text-body-secondary'
+    balance.textContent = `Баланс: ${formatMoney(provider.usage.balance.amount)} $`
+    section.append(balance)
+  }
+  section.append(...(provider.usage.windows ?? []).map(sideMeter))
+  for (const message of [provider.usage.balanceNote, provider.usage.notice].filter(Boolean)) {
+    const note = document.createElement('div')
+    note.className = 'small text-body-secondary'
+    note.textContent = message
+    section.append(note)
+  }
   return section
 }
 
@@ -636,7 +651,10 @@ function sideMeter(item) {
   const meter = document.createElement('div')
   meter.className = 'side-meter'
   const caption = document.createElement('span')
-  caption.textContent = usageAmount(item) || sideWindowLabel(item)
+  if (item.unit === '$') {
+    caption.className = 'side-meter-money'
+    caption.textContent = `${sideWindowLabel(item)} · ${usageAmount(item)}`
+  } else caption.textContent = usageAmount(item) || sideWindowLabel(item)
   const reset = document.createElement('span')
   reset.className = 'side-reset'
   if (item.resetsAt) {
@@ -710,14 +728,19 @@ function sideWindowLabel(item) {
   return kind || 'Лимит'
 }
 
+function formatMoney(value) {
+  return new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(value)
+}
+
 function usageAmount(item) {
   const limit = Number(item?.limit)
-  if (!Number.isFinite(limit) || limit <= 0) return ''
+  if (!Number.isFinite(limit) || limit < 0 || (limit === 0 && item?.unit !== '$')) return ''
   const rawRemaining = Number(item?.remaining)
   const used = Number(item?.used)
   const remaining = Number.isFinite(rawRemaining) ? rawRemaining : Number.isFinite(used) ? Math.max(0, limit - used) : NaN
   if (!Number.isFinite(remaining)) return ''
-  return `${formatTokens(remaining)} из ${formatTokens(limit)} ${item.unit || ''}`.trim()
+  const format = item.unit === '$' ? formatMoney : formatTokens
+  return `${format(remaining)} из ${format(limit)} ${item.unit || ''}`.trim()
 }
 
 async function fillUsage(card, provider, usageRequest) {
@@ -726,8 +749,12 @@ async function fillUsage(card, provider, usageRequest) {
     ?? (payload.error ? { windows: [], error: payload.error } : { windows: [], error: 'Нет данных о квоте' })
   const target = card.querySelector('[data-usage]')
   if (!target) return
-  if (usage.windows?.length) {
-    target.innerHTML = usage.windows.map((item) => {
+  const notes = []
+  if (usage.balance) notes.push(`Баланс счёта: ${formatMoney(usage.balance.amount)} $`)
+  if (usage.balanceNote) notes.push(usage.balanceNote)
+  if (usage.notice) notes.push(usage.notice)
+  if (usage.windows?.length || notes.length) {
+    target.innerHTML = notes.map((note) => `<p class="text-body-secondary small mb-0">${escape(note)}</p>`).join('') + (usage.windows ?? []).map((item) => {
       const remaining = Math.max(0, Math.min(100, 100 - item.usedPercent))
       const amount = usageAmount(item)
       const label = amount ? `${windowLabel(item)} · ${amount}` : windowLabel(item)
@@ -1584,6 +1611,10 @@ function openCustomForm(provider) {
   document.querySelector('#custom-id').value = provider?.id || ''
   document.querySelector('#custom-protocol').value = provider?.protocol || 'openai'
   document.querySelector('#custom-base').value = provider?.baseUrl || ''
+  document.querySelector('#custom-management-key').value = ''
+  document.querySelector('#custom-management-key').placeholder = provider?.hasManagementKey ? 'Ключ сохранён. Пусто — не менять' : ''
+  document.querySelector('#custom-clear-management').checked = false
+  document.querySelector('#custom-clear-management-wrap').hidden = !provider?.hasManagementKey
   document.querySelector('#custom-key').value = ''
   document.querySelector('#custom-key').placeholder = provider?.hasKey ? `Сохранён: ${provider.apiKey}. Пусто — не менять` : ''
   document.querySelector('#custom-models').value = (provider?.models ?? []).join('\n')
@@ -1601,6 +1632,8 @@ function customPayload() {
     protocol: document.querySelector('#custom-protocol').value,
     baseUrl: document.querySelector('#custom-base').value.trim(),
     apiKey: document.querySelector('#custom-key').value.trim(),
+    managementKey: document.querySelector('#custom-management-key').value.trim(),
+    clearManagementKey: document.querySelector('#custom-clear-management').checked,
     models: document.querySelector('#custom-models').value,
     headers: document.querySelector('#custom-headers').value.trim(),
     usageMode: customUsageMode,
@@ -1727,13 +1760,28 @@ function viewTotal(model, mode) {
 }
 
 function statsTable(models, mode) {
+  const metered = models.some((model) => model.actualCost > 0)
   const cacheHead = mode === 'split' ? '<th class="text-end">Кеш</th>' : ''
+  const moneyHead = metered ? '<th class="text-end">Списали</th><th class="text-end">Оценка</th><th class="text-end">Коэфф.</th>' : ''
   const rows = models.map((model) => {
     const input = mode === 'include' ? model.input : freshInput(model)
     const cacheCell = mode === 'split' ? `<td class="text-end">${cacheCellText(model)}</td>` : ''
-    return `<tr><td><span class="model-with-provider">${providerMark(model.provider)}<code>${escape(model.model)}</code></span></td><td class="text-end">${formatTokens(input)}</td>${cacheCell}<td class="text-end">${formatTokens(model.output)}</td><td class="text-end">${formatTokens(viewTotal(model, mode))}</td><td>${limitCell(model.windows)}</td></tr>`
+    return `<tr><td><span class="model-with-provider">${providerMark(model.provider)}<code>${escape(model.model)}</code></span></td><td class="text-end">${formatTokens(input)}</td>${cacheCell}<td class="text-end">${formatTokens(model.output)}</td><td class="text-end">${formatTokens(viewTotal(model, mode))}</td>${metered ? moneyCells(model) : ''}<td>${limitCell(model.windows)}</td></tr>`
   }).join('')
-  return `<div class="table-responsive card shadow-sm"><table class="table align-middle mb-0"><thead><tr><th>Модель</th><th class="text-end">Вход</th>${cacheHead}<th class="text-end">Выход</th><th class="text-end">Всего</th><th>Лимит</th></tr></thead><tbody>${rows}</tbody></table></div>`
+  return `<div class="table-responsive card shadow-sm"><table class="table align-middle mb-0"><thead><tr><th>Модель</th><th class="text-end">Вход</th>${cacheHead}<th class="text-end">Выход</th><th class="text-end">Всего</th>${moneyHead}<th>Лимит</th></tr></thead><tbody>${rows}</tbody></table></div>`
+}
+
+function moneyCells(model) {
+  const actual = model.actualCost > 0 ? `${moneyFormat(model.actualCost, model.actualCurrency)}${model.actualCurrency === 'USD' ? '' : ` ${model.actualCurrency}`}` : '—'
+  const estimated = model.estimatedCost > 0 ? `≈ ${moneyFormat(model.estimatedCost, 'USD')}` : '—'
+  const coefficient = model.coefficient ? `×${model.coefficient}` : '—'
+  return `<td class="text-end">${actual}</td><td class="text-end">${estimated}</td><td class="text-end">${coefficient}</td>`
+}
+
+function moneyFormat(value, currency = 'USD') {
+  const digits = value > 0 && value < 0.1 ? 4 : 2
+  const number = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: digits }).format(value)
+  return currency === 'USD' ? `$${number}` : currency === 'RUB' ? `${number} ₽` : number
 }
 
 function cacheCellText(model) {

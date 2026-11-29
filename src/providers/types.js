@@ -87,6 +87,8 @@ export const PROVIDER_LABELS = {
  * @property {number} [outputTokens]
  * @property {number} [cacheReadTokens]
  * @property {number} [cacheWriteTokens]
+ * @property {number} [actualCost] фактическое списание провайдера из usage.cost, если провайдер его отдаёт
+ * @property {string} [currency] валюта actualCost, по умолчанию $
  * @property {string} [finishReason]
  * @property {string} [code]
  * @property {number} [status]
