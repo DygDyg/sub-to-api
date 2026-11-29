@@ -199,6 +199,27 @@ async function handleAdmin(service, store, runtime, hooks, url, request, respons
     const fresh = proxy || providerProxies ? await store.read() : current
     return send(response, 200, { port, host, exposure, authMode: apiKeyScope === 'none' ? 'optional' : 'required', apiKeyScope, apiKeys, settingsExposure, settingsKey, settingsKeyScope, apiKey, saveFullRequest: Boolean(current.settings.saveFullRequest || body.saveFullRequest), complexity: complexity ?? complexityOf(current.settings), proxy: fresh.settings.proxy, providerProxies: fresh.settings.providerProxies, url: urlAfter })
   }
+  if (request.method === 'GET' && url.pathname === '/api/backup') {
+    return send(response, 200, await service.exportBackup())
+  }
+  if (request.method === 'POST' && url.pathname === '/api/backup/import') {
+    const body = (await readJson(request)) ?? {}
+    const raw = body.backup !== undefined ? body.backup : body
+    const keepListen = body.keepListen !== false
+    const result = await service.importBackup(raw, { keepListen })
+    const next = result.settings
+    const host = hostFor(widerExposure(normalizeExposure(next.exposure), normalizeExposure(next.settingsExposure)))
+    const port = Number(next.port)
+    runtime.exposure = normalizeExposure(next.exposure)
+    runtime.settingsExposure = normalizeExposure(next.settingsExposure)
+    runtime.settingsKey = next.settingsKey || ''
+    runtime.settingsKeyScope = normalizeSettingsKeyScope(next.settingsKeyScope)
+    runtime.configuredPort = Number.isInteger(port) ? port : runtime.configuredPort
+    if (Number.isInteger(port) && port >= 1 && port <= 65535 && (port !== runtime.port || host !== runtime.host)) {
+      response.once('finish', () => hooks.rebind?.({ port, host, exposure: runtime.exposure }))
+    }
+    return send(response, 200, result)
+  }
   if (request.method === 'POST' && url.pathname === '/api/proxy/test') {
     const body = (await readJson(request)) ?? {}
     const urlToTest = body.url === undefined ? (await store.read()).settings.proxy?.url : normalizeProxyValue(body.url)

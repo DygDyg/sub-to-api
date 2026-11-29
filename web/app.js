@@ -1510,6 +1510,76 @@ document.querySelector('#codex-version-refresh').onclick = async (event) => {
   try { await loadCodexVersions(true) } catch (error) { document.querySelector('#codex-version-status').textContent = error.message }
   finally { event.currentTarget.disabled = false }
 }
+document.querySelector('#backup-export').onclick = async (event) => {
+  const status = document.querySelector('#backup-status')
+  const button = event.currentTarget
+  button.disabled = true
+  status.textContent = 'Готовлю файл…'
+  status.className = 'small mb-0 text-body-secondary'
+  try {
+    const payload = await api('/api/backup')
+    const backup = payload.backup
+    const filename = payload.filename || 'sub-to-api-backup.json'
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.click()
+    URL.revokeObjectURL(url)
+    const accounts = Object.keys(backup.accounts || {}).length
+    const pools = Array.isArray(backup.pools) ? backup.pools.length : 0
+    status.textContent = `Сохранено: ${filename}. Учёток провайдеров: ${accounts}, пулов: ${pools}.`
+    status.className = 'small mb-0 text-success'
+  } catch (error) {
+    status.textContent = error.message
+    status.className = 'small mb-0 error'
+  } finally {
+    button.disabled = false
+  }
+}
+
+document.querySelector('#backup-import').onclick = () => {
+  document.querySelector('#backup-file').value = ''
+  document.querySelector('#backup-file').click()
+}
+
+document.querySelector('#backup-file').onchange = async (event) => {
+  const status = document.querySelector('#backup-status')
+  const input = event.currentTarget
+  const file = input.files?.[0]
+  if (!file) return
+  const keepListen = document.querySelector('#backup-keep-port').checked
+  if (!confirm(`Импортировать «${file.name}»?\n\nНастройки, ключи, учётки и пулы на этом сервере будут заменены данными из файла.${keepListen ? '\nПорт текущего сервера сохранится.' : '\nПорт тоже возьмётся из файла.'}\nЖурнал и статистика не изменятся.`)) {
+    input.value = ''
+    return
+  }
+  status.textContent = 'Импортирую…'
+  status.className = 'small mb-0 text-body-secondary'
+  document.querySelector('#backup-export').disabled = true
+  document.querySelector('#backup-import').disabled = true
+  try {
+    const text = await file.text()
+    let backup
+    try { backup = JSON.parse(text) } catch { throw new Error('Файл не похож на JSON') }
+    const result = await api('/api/backup/import', {
+      method: 'POST',
+      body: JSON.stringify({ backup, keepListen }),
+    })
+    const summary = result.summary || {}
+    status.textContent = `Импорт выполнен. Пулов: ${summary.pools ?? 0}, своих API: ${summary.customProviders ?? 0}, провайдеров с учётками: ${(summary.accountProviders || []).length}.`
+    status.className = 'small mb-0 text-success'
+    await load({ refreshUsage: true })
+  } catch (error) {
+    status.textContent = error.message
+    status.className = 'small mb-0 error'
+  } finally {
+    input.value = ''
+    document.querySelector('#backup-export').disabled = false
+    document.querySelector('#backup-import').disabled = false
+  }
+}
+
 document.querySelector('#update-check-now').onclick = forceUpdateCheck
 document.querySelector('#home-update-check').onclick = forceUpdateCheck
 document.querySelector('#update-check').onchange = async (event) => {

@@ -6,6 +6,8 @@ import { priceEstimate, requestCost } from '../pricing.js'
 import { buildStats, recordUsage } from '../stats.js'
 import { LAST_REQUEST_PATH } from '../storage/store.js'
 import { writeFile } from 'node:fs/promises'
+import { applyBackup, backupFilename, buildBackup, parseBackup } from '../backup.js'
+import { APP_VERSION } from '../version.js'
 import { CustomApiProvider, normalizeCustomProvider, publicCustomProvider } from '../providers/custom.js'
 import { codexVersion, resolveCodexVersion } from '../providers/codex-versions.js'
 import { authHeadersFor, probeRequest, runProbe } from '../providers/probe.js'
@@ -25,6 +27,45 @@ export class GatewayService {
     this.modelCache = new Map()
     this.poolSticky = new Map()
     this.poolCooldown = new Map()
+  }
+
+  /** Полный снимок настроек, учёток и пулов для переноса на другой сервер. */
+  async exportBackup() {
+    const state = await this.store.read()
+    const backup = buildBackup(state, { appVersion: APP_VERSION })
+    return { backup, filename: backupFilename() }
+  }
+
+  /**
+   * Импортирует снимок. Журнал и статистика не трогаются.
+   * @param {unknown} raw
+   * @param {{ keepListen?: boolean }} [options]
+   */
+  async importBackup(raw, options = {}) {
+    const backup = parseBackup(raw)
+    const keepListen = options.keepListen !== false
+    let summary
+    const state = await this.store.update((current) => {
+      summary = applyBackup(current, backup, { keepListen })
+    })
+    await this.reloadCustom()
+    this.usageCache.clear()
+    this.modelCache.clear()
+    this.poolSticky.clear()
+    this.poolCooldown.clear()
+    return {
+      ok: true,
+      summary,
+      settings: {
+        host: state.settings.host,
+        port: state.settings.port,
+        exposure: state.settings.exposure,
+        settingsExposure: settingsExposureOf(state.settings),
+        settingsKey: state.settings.settingsKey || '',
+        settingsKeyScope: normalizeSettingsKeyScope(state.settings.settingsKeyScope),
+        apiKeyScope: apiKeyScopeOf(state.settings),
+      },
+    }
   }
 
   /** Пересоздаёт свои API-провайдеры из настроек. */

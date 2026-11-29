@@ -16,7 +16,7 @@ export const STORE_PATH = join(APP_DIR, 'state.json')
 export const LAST_REQUEST_PATH = join(APP_DIR, 'last-request.txt')
 const LEGACY_STORE = join(homedir(), '.sub-to-api', 'state.json')
 
-const EMPTY = {
+export const EMPTY = {
   version: 1,
   settings: {
     host: '127.0.0.1',
