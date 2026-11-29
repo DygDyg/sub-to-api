@@ -53,9 +53,7 @@ export class GrokProvider extends SessionProvider {
     if (!session) return { supported: false, windows: [], fetchedAt: Date.now() }
     const response = await this.fetch('https://cli-chat-proxy.grok.com/v1/billing?format=credits', { headers: { ...auth(session), 'x-xai-token-auth': 'xai-grok-cli' }, signal })
     if (!response.ok) return { supported: true, windows: [], error: `HTTP ${response.status}`, fetchedAt: Date.now() }
-    const payload = await response.json()
-    const used = payload.config?.creditUsagePercent
-    return { supported: true, plan: payload.subscriptionTier, windows: Number.isFinite(used) ? [{ kind: 'other', usedPercent: used, resetsAt: Date.parse(payload.config?.currentPeriod?.end) || undefined }] : [], fetchedAt: Date.now() }
+    return parseGrokBilling(await response.json())
   }
 
   async listMediaModels(signal) {
@@ -129,6 +127,62 @@ function grokAspect(size) {
   return { '1024x1024': '1:1', '1024x1536': '2:3', '1536x1024': '3:2', auto: 'auto' }[size] ?? size
 }
 export function grokAuthHeaders(session) { return auth(session) }
+
+/**
+ * Разбор ответа cli-chat-proxy `/v1/billing?format=credits`.
+ * Proto3 JSON опускает нулевые поля: отсутствие creditUsagePercent при активном
+ * weekly/monthly периоде значит 0%, а не «лимитов нет».
+ * @param {any} payload
+ * @param {{ now?: number }} [options]
+ */
+export function parseGrokBilling(payload, options = {}) {
+  const now = options.now ?? Date.now()
+  const config = payload?.config && typeof payload.config === 'object' ? payload.config : {}
+  const period = config.currentPeriod && typeof config.currentPeriod === 'object' ? config.currentPeriod : undefined
+  const periodType = String(period?.type ?? '')
+  const weekly = /WEEKLY/i.test(periodType)
+  const monthly = /MONTHLY/i.test(periodType)
+  const resetsAt = Date.parse(period?.end || config.billingPeriodEnd) || undefined
+
+  let used = finiteNumber(config.creditUsagePercent)
+  if (used === undefined) {
+    const limit = finiteNumber(config.monthlyLimit)
+    const spent = finiteNumber(config.used)
+    if (limit !== undefined && limit > 0 && spent !== undefined) used = (spent / limit) * 100
+  }
+  if (used === undefined) {
+    const cap = finiteNumber(config.onDemandCap?.val ?? config.onDemandCap)
+    const spent = finiteNumber(config.onDemandUsed?.val ?? config.onDemandUsed)
+    if (cap !== undefined && cap > 0 && spent !== undefined) used = (spent / cap) * 100
+  }
+  if (used === undefined && (weekly || monthly) && period) {
+    const start = Date.parse(period.start)
+    const end = Date.parse(period.end)
+    if (Number.isFinite(start) && Number.isFinite(end) && start <= now && now <= end) used = 0
+  }
+
+  const windows = used === undefined ? [] : [{
+    kind: weekly ? 'weekly' : 'other',
+    usedPercent: Math.min(100, Math.max(0, used)),
+    ...(Number.isFinite(resetsAt) ? { resetsAt } : {}),
+  }]
+
+  const prepaid = finiteNumber(config.prepaidBalance?.val ?? config.prepaidBalance)
+  const plan = payload?.subscriptionTier || payload?.subscription_tier || undefined
+  return {
+    supported: true,
+    ...(plan ? { plan } : {}),
+    windows,
+    ...(prepaid !== undefined && prepaid > 0 ? { balance: { amount: prepaid, currency: 'USD' } } : {}),
+    fetchedAt: now,
+  }
+}
+
+function finiteNumber(value) {
+  const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN
+  return Number.isFinite(number) ? number : undefined
+}
+
 function auth(session) { return { authorization: `Bearer ${session.accessToken}`, accept: 'application/json' } }
 function normalize(tokens, tokenEndpoint, previous = {}) {
   if (!tokens.access_token || !tokens.expires_in) throw new Error('Grok не вернул токен')
