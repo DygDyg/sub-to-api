@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chatCompletionToCanonical, collectChatCompletion, writeChatStream } from '../src/openai/translate.js'
-import { codexResponsesBody, forgetReasoning, reasoningFor, responsesBody, ResponsesStreamTranslator, streamResponses, toResponsesInput } from '../src/providers/responses.js'
+import { codexResponsesBody, forgetReasoning, reasoningFor, responsesBody, responsesCallId, RESPONSES_CALL_ID_MAX, ResponsesStreamTranslator, streamResponses, toResponsesInput } from '../src/providers/responses.js'
 
 const readTool = { name: 'read_file', description: 'Read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }
 
@@ -35,6 +35,23 @@ test('Responses input keeps every function call, its output, and assistant text'
 
 test('tool result without a call id is rejected', () => {
   assert.throws(() => toResponsesInput({ model: 'grok-4', messages: [{ role: 'tool', content: 'x' }] }), /call id/)
+})
+
+test('Responses call_id longer than 64 is shortened the same way for call and output', () => {
+  const longId = `call_${'x'.repeat(80)}`
+  assert.equal(longId.length, 85)
+  const short = responsesCallId(longId)
+  assert.ok(short.length <= RESPONSES_CALL_ID_MAX)
+  assert.equal(responsesCallId(longId), short)
+  assert.equal(responsesCallId('call-a'), 'call-a')
+  const resolved = toResponsesInput({
+    model: 'gpt',
+    messages: [
+      { role: 'assistant', toolCalls: [{ id: longId, name: 'read_file', arguments: '{}' }] },
+      { role: 'tool', toolCallId: longId, content: 'ok' },
+    ],
+  })
+  assert.deepEqual(resolved.input.map((item) => item.call_id), [short, short])
 })
 
 test('Grok body sends tools; Codex opts out of strict and asks for encrypted reasoning', () => {

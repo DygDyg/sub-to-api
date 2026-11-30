@@ -1,9 +1,25 @@
+import { createHash } from 'node:crypto'
 import { usageOf } from './usage.js'
 
 /** call id → reasoning items captured from the previous response. Cursor does not echo encrypted reasoning, so the gateway replays it on the next tool round-trip. */
 const reasoningCache = new Map()
 const rejectedReasoning = new Set()
 const REASONING_CACHE_LIMIT = 200
+/** Codex/xAI Responses reject function_call.call_id longer than this. */
+export const RESPONSES_CALL_ID_MAX = 64
+
+/**
+ * Keep Responses call_id ≤ 64 chars. Long ids from Cursor or other providers
+ * (pools) must map stably so function_call and function_call_output still match.
+ * @param {string | undefined} id
+ */
+export function responsesCallId(id) {
+  const value = String(id ?? '')
+  if (!value || value.length <= RESPONSES_CALL_ID_MAX) return value
+  const hash = createHash('sha256').update(value).digest('hex').slice(0, 24)
+  const prefix = /^call_/i.test(value) ? 'call_' : 'c_'
+  return `${prefix}${hash}`.slice(0, RESPONSES_CALL_ID_MAX)
+}
 
 export function rememberReasoning(callId, items) {
   if (!callId || !items?.length) return
@@ -52,7 +68,7 @@ export function toResponsesInput(request, options = {}) {
     if (message.role === 'system') continue
     if (message.role === 'tool') {
       if (!message.toolCallId) throw Object.assign(new Error('tool result has no call id'), { status: 400, code: 'invalid_request' })
-      input.push({ type: 'function_call_output', call_id: message.toolCallId, output: message.content ?? '' })
+      input.push({ type: 'function_call_output', call_id: responsesCallId(message.toolCallId), output: message.content ?? '' })
       continue
     }
     /** @type {Record<string, unknown>[]} */
@@ -78,7 +94,7 @@ export function toResponsesInput(request, options = {}) {
         replayed.push(...replay)
         lastReplay = replay
       }
-      input.push({ type: 'function_call', call_id: call.id, name: call.name, arguments: call.arguments })
+      input.push({ type: 'function_call', call_id: responsesCallId(call.id), name: call.name, arguments: call.arguments })
     }
     flush()
   }
