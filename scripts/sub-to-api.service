@@ -9,6 +9,9 @@ WorkingDirectory=/opt/sub-to-api
 ExecStart=/opt/sub-to-api/sub-to-api --no-tray
 Restart=on-failure
 RestartSec=5
+# Keep updater.sh alive after a clean exit for in-place updates.
+# update.js also launches it via systemd-run to leave this cgroup.
+KillMode=process
 # Marker so updater.sh prefers systemctl restart after in-place updates.
 Environment=SUB_TO_API_SYSTEMD=1
 Environment=SUB_TO_API_NO_TRAY=1

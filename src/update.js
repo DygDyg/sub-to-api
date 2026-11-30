@@ -45,6 +45,19 @@ export function updaterArgs({ pid, source, target, port, settings, launchArgs = 
   ]
 }
 
+/**
+ * Linux updater must leave the systemd service cgroup, otherwise
+ * KillMode=control-group kills it when the main process exits cleanly.
+ * @param {{ script: string, args: string[], source: string, env?: NodeJS.ProcessEnv, systemdRun?: string }} options
+ */
+export function linuxUpdaterCommand({ script, args, source, env = process.env, systemdRun = '/usr/bin/systemd-run' }) {
+  const underSystemd = Boolean(env.INVOCATION_ID) || env.SUB_TO_API_SYSTEMD === '1'
+  if (underSystemd && existsSync(systemdRun)) {
+    return { command: systemdRun, args: ['--collect', '--quiet', '--working-directory', source, 'bash', script, ...args] }
+  }
+  return { command: 'bash', args: [script, ...args] }
+}
+
 /** Разбирает версию вида 1.2.3 или v1.2.3. Пре-релизы возвращают prerelease = true. */
 export function parseVersion(value) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?(?:\+[\w.-]+)?$/.exec(String(value ?? '').trim())
@@ -315,7 +328,8 @@ export class Updater {
     if (platform === 'linux') {
       const script = join(source, 'updater.sh')
       await appendFile(join(this.dir, 'update.log'), `${new Date().toISOString()} launching updater.sh\n`, 'utf8')
-      const child = spawn('bash', [script, ...args], { detached: true, stdio: 'ignore', cwd: source, env: process.env })
+      const launched = linuxUpdaterCommand({ script, args, source })
+      const child = spawn(launched.command, launched.args, { detached: true, stdio: 'ignore', cwd: source, env: process.env })
       await new Promise((resolve, reject) => {
         child.once('spawn', resolve)
         child.once('error', reject)

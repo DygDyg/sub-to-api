@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PACKAGE_FILES, Updater, assetPattern, compareVersions, packageFiles, parseSums, pickAssets, updaterArgs } from '../src/update.js'
+import { PACKAGE_FILES, Updater, assetPattern, compareVersions, linuxUpdaterCommand, packageFiles, parseSums, pickAssets, updaterArgs } from '../src/update.js'
 
 function release(tag, assets = []) {
   return {
@@ -22,6 +22,24 @@ const sumsAsset = { name: 'SHA256SUMS.txt', browser_download_url: 'https://examp
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
+
+test('Linux updater escapes the systemd cgroup via systemd-run', () => {
+  const script = '/tmp/source/updater.sh'
+  const args = ['--server-pid', '1']
+  const source = '/tmp/source'
+  assert.deepEqual(
+    linuxUpdaterCommand({ script, args, source, env: { SUB_TO_API_SYSTEMD: '1' }, systemdRun: process.execPath }),
+    { command: process.execPath, args: ['--collect', '--quiet', '--working-directory', source, 'bash', script, ...args] },
+  )
+  assert.deepEqual(
+    linuxUpdaterCommand({ script, args, source, env: {}, systemdRun: process.execPath }),
+    { command: 'bash', args: [script, ...args] },
+  )
+  assert.deepEqual(
+    linuxUpdaterCommand({ script, args, source, env: { INVOCATION_ID: 'abc' }, systemdRun: '/no/such/systemd-run' }),
+    { command: 'bash', args: [script, ...args] },
+  )
+})
 
 test('portable package requires updater.exe and passes updater arguments separately', () => {
   assert.deepEqual(PACKAGE_FILES, ['sub-to-api.exe', 'updater.exe', 'tray.ps1', 'update.ps1'])
