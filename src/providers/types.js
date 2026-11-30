@@ -32,6 +32,8 @@ export const PROVIDER_LABELS = {
  * @property {boolean} supported
  * @property {string} [plan]
  * @property {UsageWindow[]} windows
+ * @property {{status: 'active' | 'expiring' | 'expired' | 'none', expiresAt?: number, periodEndsAt?: number}} [subscription]
+ * @property {boolean} [paymentBlocked]
  * @property {string} [error]
  * @property {number} fetchedAt
  */

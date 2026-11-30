@@ -598,8 +598,8 @@ async function renderSideLimits(usageRequest) {
     sideLimitsUpdated.removeAttribute('title')
   }
   scheduleLimitsRefresh()
-  const rows = (payload.providers ?? []).filter((provider) => provider.usage?.windows?.length || provider.usage?.balance || provider.usage?.balanceNote || provider.usage?.notice)
-  const signature = JSON.stringify(rows.map(({ id, label, usage }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice]))
+  const rows = (payload.providers ?? []).filter(({ usage }) => usage?.windows?.length || usage?.balance || usage?.balanceNote || usage?.notice || usage?.subscription || usage?.paymentBlocked)
+  const signature = JSON.stringify(rows.map(({ id, label, usage }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked]))
   sideLimits.hidden = false
   sideLimitRows.hidden = !rows.length
   if (!rows.length) {
@@ -622,7 +622,7 @@ function sideLimit(provider) {
   label.innerHTML = `${providerMark(provider.id, provider.label)}<span>${escape(provider.label)}</span>`
   label.className = 'model-with-provider'
   name.append(label)
-  section.append(name)
+  section.append(name, ...usageStatusLines(provider.usage))
   if (provider.usage.balance) {
     const balance = document.createElement('div')
     balance.className = 'small text-body-secondary'
@@ -637,6 +637,46 @@ function sideLimit(provider) {
     section.append(note)
   }
   return section
+}
+
+function usageStatusLines(usage) {
+  const lines = []
+  if (usage.subscription) {
+    const node = document.createElement('div')
+    node.className = 'small mb-0'
+    const { status, expiresAt, periodEndsAt } = usage.subscription
+    node.dataset.subscriptionStatus = status
+    node.dataset.subscriptionDate = String(expiresAt ?? periodEndsAt ?? '')
+    paintSubscription(node)
+    lines.push(node)
+  }
+  if (usage.paymentBlocked) {
+    const node = document.createElement('div')
+    node.className = 'small text-warning mb-0'
+    node.textContent = 'Grok отклонил запрос: недостаточно кредитов или нет доступа по подписке. '
+    const link = document.createElement('a')
+    link.href = 'https://grok.com/?_s=usage'
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.textContent = 'Проверить в Grok'
+    node.append(link)
+    lines.push(node)
+  }
+  return lines
+}
+
+function paintSubscription(node) {
+  const status = node.dataset.subscriptionStatus
+  const at = Number(node.dataset.subscriptionDate)
+  const expired = status === 'expired' || (status === 'expiring' && at > 0 && at <= Date.now())
+  const end = at > 0 ? new Date(at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : ''
+  const text = expired ? `Подписка закончилась${end ? ` · ${end}` : ''}`
+    : status === 'expiring' ? (end ? `До окончания подписки: ${resetShort(at)} · ${end}` : 'Подписка без продления · дата окончания неизвестна')
+      : status === 'active' ? (at > Date.now() ? `До конца оплаченного периода: ${resetShort(at)} · ${end}` : end ? 'Оплаченный период истёк · ожидаем обновления' : 'Подписка активна · срок не указан')
+        : 'Нет активной платной подписки'
+  if (node.textContent !== text) node.textContent = text
+  node.classList.toggle('text-warning', expired || status === 'expiring')
+  node.classList.toggle('text-body-secondary', !expired && status !== 'expiring')
 }
 
 function sideMeter(item) {
@@ -709,7 +749,9 @@ function paintLimitsUpdated() {
 
 function tickSideResets() {
   paintLimitsUpdated()
-  if (document.hidden || sideLimits.hidden) return
+  if (document.hidden) return
+  document.querySelectorAll('[data-subscription-status]').forEach(paintSubscription)
+  if (sideLimits.hidden) return
   sideLimits.querySelectorAll('[data-reset]').forEach((node) => {
     const at = Number(node.dataset.reset)
     if (Number.isFinite(at)) node.textContent = resetShort(at)
@@ -754,9 +796,12 @@ async function fillUsage(card, provider, usageRequest) {
       const label = amount ? `${windowLabel(item)} · ${amount}` : windowLabel(item)
       return `<div><div class="d-flex justify-content-between gap-2 small mb-1"><span class="text-body-secondary">${escape(label)}</span><strong${item.resetsAt ? ` title="${escape(resetAbsolute(item.resetsAt))}"` : ''}>${Math.round(remaining)}% осталось${resetText(item)}</strong></div><div class="progress" role="progressbar" aria-valuenow="${Math.round(remaining)}" aria-valuemin="0" aria-valuemax="100" style="height:8px"><div class="progress-bar ${usageBar(item.usedPercent)}" style="width:${remaining}%"></div></div></div>`
     }).join('')
+  } else if (usage.subscription || usage.paymentBlocked) {
+    target.replaceChildren()
   } else {
     target.innerHTML = `<p class="text-body-secondary mb-0">${escape(usage.error || 'Нет данных о квоте')}</p>`
   }
+  target.prepend(...usageStatusLines(usage))
 }
 
 async function api(path, options = {}) {

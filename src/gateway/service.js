@@ -296,13 +296,15 @@ export class GatewayService {
   }
 
   /** @param {string} provider @param {string} key */
-  removeAccount(provider, key) {
-    return this.registry.get(provider).removeAccount(key)
+  async removeAccount(provider, key) {
+    await this.registry.get(provider).removeAccount(key)
+    this.usageCache.delete(provider)
   }
 
   /** @param {string} provider @param {string} key */
-  setDefault(provider, key) {
-    return this.registry.get(provider).setDefaultAccount(key)
+  async setDefault(provider, key) {
+    await this.registry.get(provider).setDefaultAccount(key)
+    this.usageCache.delete(provider)
   }
 
   /** @param {string} provider @param {AbortSignal} [signal] @param {boolean} [refresh] */
@@ -812,6 +814,7 @@ export class GatewayService {
         yield* held
         return
       }
+      if (failure.code === 'grok_payment_required' && route.adapter.id === 'grok') this.usageCache.delete('grok')
       const rejectedUpstream = upstreamRejected(failure)
       if (pool && rejectedUpstream) rejected.push(route.publicModel)
       const retry = pool && !visible && index < routes.length - 1 && !request.signal?.aborted && (failoverAllowed(failure) || rejectedUpstream)

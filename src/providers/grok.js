@@ -5,8 +5,18 @@ import { responsesBody, streamResponses } from './responses.js'
 const CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828'
 const DISCOVERY_URL = 'https://auth.x.ai/.well-known/openid-configuration'
 
+const SPENDING_LIMIT = 'personal-team-blocked:spending-limit'
+const PAYMENT_NOTICE_MS = 10 * 60_000
+
 export class GrokProvider extends SessionProvider {
+  #paymentBlocks = new Map()
+
   constructor(store) { super(store, 'grok', 'Grok') }
+
+  async removeAccount(key) {
+    await super.removeAccount(key)
+    this.#paymentBlocks.delete(key)
+  }
 
   async oauthSpec() {
     const discovery = await this.#discovery()
@@ -48,12 +58,38 @@ export class GrokProvider extends SessionProvider {
     return (payload.data ?? []).filter((model) => model.id && !/imagine|image-|video|embed/i.test(model.id)).map((model) => ({ id: model.id, name: model.name || model.id, description: model.description, contextWindow: Number(model.context_window ?? model.context_length) || GROK_CONTEXT[model.id], supportsTools: true, supportsImages: !/code|embed/i.test(model.id) }))
   }
 
-  async usage(_account, signal) {
-    const session = await this.session().catch(() => undefined)
+  async usage(account, signal) {
+    const session = await this.session(account).catch(() => undefined)
     if (!session) return { supported: false, windows: [], fetchedAt: Date.now() }
+    const [billing, subscription] = await Promise.all([
+      this.#billing(session, signal).catch((error) => ({ supported: true, windows: [], error: error.message || 'Квота недоступна', fetchedAt: Date.now() })),
+      this.#subscription(session, signal).catch(() => undefined),
+    ])
+    signal?.throwIfAborted()
+    const blockedAt = this.#paymentBlocks.get(session.accountKey)
+    const paymentBlocked = billing.paymentBlocked || (blockedAt !== undefined && Date.now() - blockedAt < PAYMENT_NOTICE_MS)
+    if (billing.error && (subscription || paymentBlocked)) {
+      billing.notice = `Не удалось обновить квоту Grok: ${billing.error}`
+      delete billing.error
+    }
+    return { ...billing, ...(subscription ? { subscription } : {}), ...(paymentBlocked ? { paymentBlocked: true } : {}) }
+  }
+
+  async #billing(session, signal) {
     const response = await this.fetch('https://cli-chat-proxy.grok.com/v1/billing?format=credits', { headers: { ...auth(session), 'x-xai-token-auth': 'xai-grok-cli' }, signal })
+    if (await isSpendingLimit(response)) return { supported: true, windows: [], paymentBlocked: true, fetchedAt: Date.now() }
     if (!response.ok) return { supported: true, windows: [], error: `HTTP ${response.status}`, fetchedAt: Date.now() }
     return parseGrokBilling(await response.json())
+  }
+
+  async #subscription(session, signal) {
+    const timeout = AbortSignal.timeout(5000)
+    const response = await this.fetch('https://grok.com/rest/subscriptions', {
+      headers: { ...auth(session), origin: 'https://grok.com', referer: 'https://grok.com/' },
+      redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+    if (!response.ok) return undefined
+    return parseGrokSubscription(await response.json())
   }
 
   async listMediaModels(signal) {
@@ -105,7 +141,14 @@ export class GrokProvider extends SessionProvider {
       // xAI rejects replayed encrypted reasoning after route/model changes.
       body: JSON.stringify(responsesBody(request, { replayReasoning: false })),
     })
-    if (!response.ok) throw await providerError(response, 'Grok')
+    if (!response.ok) {
+      if (await isSpendingLimit(response)) {
+        this.#paymentBlocks.set(session.accountKey, Date.now())
+        throw Object.assign(new Error('Grok: HTTP 402 — недостаточно кредитов или нет доступа по подписке'), { status: 402, code: 'grok_payment_required' })
+      }
+      throw await providerError(response, 'Grok')
+    }
+    this.#paymentBlocks.delete(session.accountKey)
     yield* streamResponses(response.body)
   }
 
@@ -176,6 +219,34 @@ export function parseGrokBilling(payload, options = {}) {
     ...(prepaid !== undefined && prepaid > 0 ? { balance: { amount: prepaid, currency: 'USD' } } : {}),
     fetchedAt: now,
   }
+}
+
+// История содержит старые планы. Запись ACTIVE имеет приоритет над ними;
+// конец периода без cancelAtPeriodEnd не означает окончание подписки.
+export function parseGrokSubscription(payload, now = Date.now()) {
+  const rows = payload?.subscriptions
+  if (!Array.isArray(rows)) return undefined
+  const isPaid = (row) => /^SUBSCRIPTION_TIER_(?:SUPER_?GROK(?:_(?:LITE|PRO|HEAVY))?|GROK_(?:PRO|HEAVY)|X_(?:BASIC|PREMIUM(?:_PLUS)?|PLUS|SUPER|ULTRA))$/.test(row?.tier ?? '')
+  const end = (row) => Date.parse(row?.billingPeriodEnd) || Date.parse(row?.stripe?.currentPeriodEnd) || 0
+  const newest = (a, b) => (Date.parse(b.createTime) || 0) - (Date.parse(a.createTime) || 0) || end(b) - end(a)
+  const active = rows.filter(row => row?.status === 'SUBSCRIPTION_STATUS_ACTIVE' && isPaid(row)).sort(newest)[0]
+  if (active) {
+    const periodEnd = end(active)
+    const cancel = active.cancelAtPeriodEnd === true || active.stripe?.cancelAtPeriodEnd === true
+    if (cancel && periodEnd) return { status: periodEnd <= now ? 'expired' : 'expiring', expiresAt: periodEnd }
+    return { status: cancel ? 'expiring' : 'active', ...(periodEnd > now ? { periodEndsAt: periodEnd } : {}) }
+  }
+  const inactive = row => row?.status === 'SUBSCRIPTION_STATUS_INACTIVE' || row?.status === 'SUBSCRIPTION_STATUS_EXPIRED'
+  const free = row => ['SUBSCRIPTION_TIER_FREE', 'SUBSCRIPTION_TIER_INVALID'].includes(row?.tier)
+  if (rows.some(row => !free(row) && (!isPaid(row) || !inactive(row)))) return undefined
+  const expired = rows.filter(row => isPaid(row) && inactive(row) && end(row) > 0 && end(row) <= now).sort((a, b) => end(b) - end(a))[0]
+  return expired ? { status: 'expired', expiresAt: end(expired) } : { status: 'none' }
+}
+
+async function isSpendingLimit(response) {
+  if (response.status !== 402) return false
+  const payload = await response.clone().json().catch(() => undefined)
+  return payload?.code === SPENDING_LIMIT
 }
 
 function finiteNumber(value) {
