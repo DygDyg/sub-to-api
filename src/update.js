@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isSea } from 'node:sea'
 import { APP_VERSION } from './version.js'
@@ -56,6 +56,24 @@ export function linuxUpdaterCommand({ script, args, source, env = process.env, s
     return { command: systemdRun, args: ['--collect', '--quiet', '--working-directory', source, 'bash', script, ...args] }
   }
   return { command: 'bash', args: [script, ...args] }
+}
+
+/** Bash fails on CRLF scripts packaged on Windows runners. */
+export function unixText(value) {
+  return String(value ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
+/** После распаковки Windows-сборки: LF у shell-файлов и права на запуск. */
+export async function prepareLinuxPackage(source) {
+  for (const name of ['updater.sh', 'start.sh', 'sub-to-api.service']) {
+    const path = join(source, name)
+    if (!existsSync(path)) continue
+    await writeFile(path, unixText(await readFile(path, 'utf8')), 'utf8')
+  }
+  for (const name of ['sub-to-api', 'updater.sh', 'start.sh']) {
+    const path = join(source, name)
+    if (existsSync(path)) await chmod(path, 0o755)
+  }
 }
 
 /** Разбирает версию вида 1.2.3 или v1.2.3. Пре-релизы возвращают prerelease = true. */
@@ -297,6 +315,7 @@ export class Updater {
       for (const name of packageFiles(this.platform)) {
         if (!existsSync(join(source, name))) throw new Error(`В архиве нет ${name}`)
       }
+      if (updatePlatform(this.platform) === 'linux') await prepareLinuxPackage(source)
       this.state = 'installing'
       await mkdir(this.dir, { recursive: true })
       await this.#launchUpdater(source, pid, port)

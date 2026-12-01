@@ -78,12 +78,10 @@ run(process.execPath, [
 ])
 await chmod(executable, 0o755)
 
-await copyFile(join(root, 'scripts', 'updater.sh'), join(outputDir, 'updater.sh'))
-await copyFile(join(root, 'scripts', 'portable-start.sh'), join(outputDir, 'start.sh'))
-await copyFile(join(root, 'scripts', 'sub-to-api.service'), join(outputDir, 'sub-to-api.service'))
+await writeUnixText(join(root, 'scripts', 'updater.sh'), join(outputDir, 'updater.sh'), 0o755)
+await writeUnixText(join(root, 'scripts', 'portable-start.sh'), join(outputDir, 'start.sh'), 0o755)
+await writeUnixText(join(root, 'scripts', 'sub-to-api.service'), join(outputDir, 'sub-to-api.service'))
 await copyFile(join(root, 'THIRD_PARTY_NOTICES.md'), join(outputDir, 'THIRD_PARTY_NOTICES.md'))
-await chmod(join(outputDir, 'updater.sh'), 0o755)
-await chmod(join(outputDir, 'start.sh'), 0o755)
 await writeFile(join(outputDir, 'README.txt'), `SubToAPI ${version} (linux-x64)
 ========
 
@@ -108,6 +106,13 @@ Keep the install outside x-ui paths. Default port 8787.
 `, 'utf8')
 console.log(`Done: ${outputDir}`)
 console.log(`Archive: ${archive}`)
+
+/** Copies a text file with LF endings so bash scripts survive a Windows package build. */
+async function writeUnixText(from, to, mode) {
+  const text = (await readFile(from, 'utf8')).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  await writeFile(to, text, { encoding: 'utf8', mode })
+  if (mode !== undefined) await chmod(to, mode)
+}
 
 async function archiveVersion() {
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))

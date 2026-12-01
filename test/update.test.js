@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PACKAGE_FILES, Updater, assetPattern, compareVersions, linuxUpdaterCommand, packageFiles, parseSums, pickAssets, updaterArgs } from '../src/update.js'
+import { PACKAGE_FILES, Updater, assetPattern, compareVersions, linuxUpdaterCommand, packageFiles, parseSums, pickAssets, prepareLinuxPackage, unixText, updaterArgs } from '../src/update.js'
 
 function release(tag, assets = []) {
   return {
@@ -22,6 +22,22 @@ const sumsAsset = { name: 'SHA256SUMS.txt', browser_download_url: 'https://examp
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
+
+test('Linux package text is normalized to LF and made executable', async () => {
+  assert.equal(unixText('set -eu\r\nlog() {\r\n'), 'set -eu\nlog() {\n')
+  const dir = await mkdtemp(join(tmpdir(), 'sub-to-api-linux-package-'))
+  const { access, constants, writeFile } = await import('node:fs/promises')
+  await writeFile(join(dir, 'updater.sh'), '#!/bin/bash\r\nset -eu\r\n', 'utf8')
+  await writeFile(join(dir, 'start.sh'), '#!/bin/bash\r\necho hi\r\n', 'utf8')
+  await writeFile(join(dir, 'sub-to-api.service'), '[Service]\r\nKillMode=process\r\n', 'utf8')
+  await writeFile(join(dir, 'sub-to-api'), 'binary', { mode: 0o644 })
+  await prepareLinuxPackage(dir)
+  assert.equal(await readFile(join(dir, 'updater.sh'), 'utf8'), '#!/bin/bash\nset -eu\n')
+  assert.equal(await readFile(join(dir, 'start.sh'), 'utf8'), '#!/bin/bash\necho hi\n')
+  assert.equal(await readFile(join(dir, 'sub-to-api.service'), 'utf8'), '[Service]\nKillMode=process\n')
+  await access(join(dir, 'sub-to-api'), constants.X_OK)
+  await access(join(dir, 'updater.sh'), constants.X_OK)
+})
 
 test('Linux updater escapes the systemd cgroup via systemd-run', () => {
   const script = '/tmp/source/updater.sh'

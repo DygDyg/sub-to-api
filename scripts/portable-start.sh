@@ -5,8 +5,13 @@ cd "$(dirname "$0")"
 ROOT="$(pwd)"
 BIN="$ROOT/sub-to-api"
 
+if [[ ! -f "$BIN" ]]; then
+  echo "sub-to-api not found" >&2
+  exit 1
+fi
+chmod 755 "$BIN" 2>/dev/null || true
 if [[ ! -x "$BIN" ]]; then
-  echo "sub-to-api not found or not executable" >&2
+  echo "sub-to-api is not executable" >&2
   exit 1
 fi
 
