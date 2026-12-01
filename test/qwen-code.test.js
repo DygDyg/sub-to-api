@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { QwenCodeProvider } from '../src/providers/qwen-code.js'
+import { QwenCodeProvider, parseQwenAgentUsage, parseQwenMemberLevel, parseQwenQuota, parseQwenTaskCredits, qwenQuotaMessage } from '../src/providers/qwen-code.js'
 
 const AUTH = 'https://auth.qwen.ai/api/oauth'
 const API = 'https://api.qwen.ai/compatible-mode/v1'
@@ -133,4 +133,83 @@ test('Qwen Code returns rate limits without rotating credentials', async () => {
   } })
   assert.deepEqual(await collect(provider.stream(request)), [{ type: 'error', text: 'Qwen Code: HTTP 429', status: 429, code: 'rate_limit' }])
   assert.equal(requests, 1)
+})
+
+test('Qwen Code usage shows plan and remembers weekly reset after 402', async () => {
+  const resetAt = Math.floor(Date.now() / 1000) + 3600
+  const store = memoryStore(savedSession())
+  const provider = new QwenCodeProvider(store, { fetch: async (url) => {
+    if (url === `${AUTH}/userinfo`) return Response.json({ sub: '123', email: 'user@example.test', member_type: 'plus' })
+    if (url === `${API}/chat/completions`) {
+      return Response.json({ error: { code: 'insufficient_quota', quota: { member_type: 'plus', reset_at: resetAt } } }, { status: 402 })
+    }
+    throw new Error(`unexpected ${url}`)
+  } })
+  const before = await provider.usage()
+  assert.equal(before.supported, true)
+  assert.equal(before.plan, 'Plus')
+  assert.equal(before.subscription.status, 'active')
+  assert.equal(before.windows.length, 0)
+  assert.match(before.notice, /chat\.qwen\.ai/)
+  assert.deepEqual(await collect(provider.stream(request)), [{
+    type: 'error',
+    text: qwenQuotaMessage(parseQwenQuota({ error: { code: 'insufficient_quota', quota: { member_type: 'plus', reset_at: resetAt } } })),
+    status: 402,
+    code: 'insufficient_quota',
+  }])
+  assert.equal((await store.read()).accounts['qwen-code'].accounts[key].quota.resetsAt, resetAt * 1000)
+  const after = await provider.usage()
+  assert.deepEqual(after.windows, [{ kind: 'weekly', scope: 'Кредиты Qwen Code', usedPercent: 100, resetsAt: resetAt * 1000 }])
+  assert.equal(after.notice, undefined)
+})
+
+test('Qwen Code parses chat billing payloads and usage reads live agent quota', async () => {
+  const resetAt = Date.now() + 7 * 86400_000
+  const expireTime = Date.now() + 30 * 86400_000
+  assert.deepEqual(parseQwenAgentUsage({ success: true, data: { status: 'ACTIVE', remainingPercent: 80, resetAt, memberType: 'plus' } }), {
+    remainingPercent: 80,
+    resetAt,
+    member: 'plus',
+    status: 'ACTIVE',
+  })
+  assert.deepEqual(parseQwenMemberLevel({ success: true, data: { memberType: 'plus', memberName: 'Plus', expireTime, productId: 'qwen.plus.auto.monthly' } }), {
+    member: 'plus',
+    memberName: 'Plus',
+    expireTime,
+    productId: 'qwen.plus.auto.monthly',
+  })
+  assert.deepEqual(parseQwenTaskCredits({
+    success: true,
+    data: { entitlements: [{ entitlementCode: 'task_assistant', balance: 900, total: 1000, expireAt: resetAt }] },
+  }), { balance: 900, total: 1000, usedPercent: 10, resetAt })
+
+  const store = memoryStore({
+    ...savedSession(),
+    chatAccessToken: 'chat-token',
+    chatDeviceId: 'device-1',
+    chatExpiresAt: Date.now() + 60_000,
+  })
+  const provider = new QwenCodeProvider(store, { fetch: async (url, init) => {
+    if (url === `${AUTH}/userinfo`) return Response.json({ sub: '123', email: 'user@example.test', member_type: 'plus' })
+    assert.equal(init.headers.authorization, 'Bearer chat-token')
+    assert.equal(init.headers['x-device-id'], 'device-1')
+    if (String(url).includes('/agent/usage')) {
+      return Response.json({ success: true, data: { status: 'ACTIVE', remainingPercent: 80, resetAt, memberType: 'plus' } })
+    }
+    if (String(url).includes('/level/query')) {
+      assert.equal(init.method, 'POST')
+      return Response.json({ success: true, data: { memberType: 'plus', memberName: 'Plus', expireTime, productId: 'qwen.plus.auto.monthly' } })
+    }
+    if (String(url).includes('/credits/query')) {
+      return Response.json({ success: true, data: { entitlements: [{ entitlementCode: 'task_assistant', balance: 900, total: 1000, expireAt: resetAt }] } })
+    }
+    throw new Error(`unexpected ${url}`)
+  } })
+  const usage = await provider.usage()
+  assert.equal(usage.plan, 'Plus')
+  assert.deepEqual(usage.windows, [{ kind: 'weekly', scope: 'Кредиты Qwen Code', usedPercent: 10, resetsAt: resetAt }])
+  assert.equal(usage.subscription.status, 'active')
+  assert.equal(usage.subscription.periodEndsAt, expireTime)
+  assert.match(usage.balanceNote, /900 \/ 1000/)
+  assert.equal((await store.read()).accounts['qwen-code'].accounts[key].billing.usedPercent, 10)
 })

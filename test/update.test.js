@@ -101,6 +101,14 @@ test('release assets and checksum list are recognised', () => {
   assert.equal(list.size, 2)
 })
 
+test('update status reports the portable platform', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sub-to-api-update-platform-'))
+  const linux = new Updater({ dir, appDir: dir, currentVersion: '0.2.1', supported: true, platform: 'linux', fetch: async () => jsonResponse(200, release('v0.3.0')) })
+  assert.equal((await linux.status()).platform, 'linux')
+  const windows = new Updater({ dir, appDir: dir, currentVersion: '0.2.1', supported: true, platform: 'win32', fetch: async () => jsonResponse(200, release('v0.3.0')) })
+  assert.equal((await windows.status()).platform, 'win')
+})
+
 test('updater reports a newer release and caches the check', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sub-to-api-update-'))
   let calls = 0

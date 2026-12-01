@@ -241,7 +241,8 @@ function renderProvider(provider, opened) {
     <div class="card-body vstack gap-3">
       <ul class="list-group">${accounts}</ul>
       <div data-usage class="vstack gap-3"><p class="text-body-secondary mb-0">Квота загружается…</p></div>
-      ${provider.id === 'codex' && provider.accounts.some((account) => account.isDefault) ? `<div class="vstack gap-1"><label class="small" for="codex-subscription-date">Дата продления или окончания подписки</label><div class="d-flex flex-wrap gap-2"><input id="codex-subscription-date" class="form-control form-control-sm w-auto" type="date" value="${escape(provider.subscriptionDate || '')}"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-subscription-date>Сохранить дату</button></div><div class="small text-body-secondary">Укажите дату из настроек оплаты ChatGPT. Чтобы удалить её, очистите поле и сохраните.</div></div>` : ''}
+      ${manualSubscriptionProviders.has(provider.id) && provider.accounts.some((account) => account.isDefault) ? `<div class="vstack gap-1"><label class="small" for="${escape(provider.id)}-subscription-date">Дата продления или окончания подписки</label><div class="d-flex flex-wrap gap-2"><input id="${escape(provider.id)}-subscription-date" class="form-control form-control-sm w-auto" type="date" value="${escape(provider.subscriptionDate || '')}"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-subscription-date>Сохранить дату</button></div><div class="small text-body-secondary">${escape(manualSubscriptionHints[provider.id] || 'Укажите дату из настроек оплаты. Чтобы удалить её, очистите поле и сохраните.')}</div></div>` : ''}
+      ${provider.id === 'qwen-code' && provider.accounts.some((account) => account.isDefault) ? `<div class="vstack gap-1"><label class="small" for="qwen-code-chat-token">Сессия chat.qwen.ai для лимитов</label><input id="qwen-code-chat-token" class="form-control form-control-sm" type="password" autocomplete="off" placeholder="localStorage.token"><input id="qwen-code-chat-device" class="form-control form-control-sm" type="text" autocomplete="off" placeholder="localStorage.qwen_chat_device_id (необязательно)"><div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-qwen-chat-session>Подтянуть лимиты</button><button type="button" class="btn btn-outline-secondary btn-sm" data-clear-qwen-chat-session>Очистить сессию</button></div><div class="small text-body-secondary">Токен живёт ~15 минут. Скопируйте из DevTools → Application → Local Storage на chat.qwen.ai.</div></div>` : ''}
       ${provider.id === 'grokbot' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели Cursor <span class="text-body-secondary">для теста, это не список Grok Bot</span></span></label>` : ''}
       <div data-models><p class="text-body-secondary mb-0">Модели загружаются…</p></div>
       <p class="error small mb-0" data-status></p>
@@ -292,17 +293,56 @@ function renderProvider(provider, opened) {
   })
   const saveDate = card.querySelector('[data-save-subscription-date]')
   if (saveDate) saveDate.onclick = async () => {
-    const input = card.querySelector('#codex-subscription-date')
+    const input = card.querySelector(`#${CSS.escape(provider.id)}-subscription-date`)
     const status = card.querySelector('[data-status]')
     const accountKey = provider.accounts.find((account) => account.isDefault)?.key
     saveDate.disabled = input.disabled = true
     status.textContent = ''
     try {
-      await api('/api/providers/codex/options', { method: 'POST', body: JSON.stringify({ accountKey, subscriptionDate: input.value }) })
+      await api(`/api/providers/${encodeURIComponent(provider.id)}/options`, { method: 'POST', body: JSON.stringify({ accountKey, subscriptionDate: input.value }) })
       await refreshLimits()
     } catch (error) {
       status.textContent = error.message
     } finally { saveDate.disabled = input.disabled = false }
+  }
+  const saveQwenChat = card.querySelector('[data-save-qwen-chat-session]')
+  const clearQwenChat = card.querySelector('[data-clear-qwen-chat-session]')
+  if (saveQwenChat || clearQwenChat) {
+    const tokenInput = card.querySelector('#qwen-code-chat-token')
+    const deviceInput = card.querySelector('#qwen-code-chat-device')
+    const status = card.querySelector('[data-status]')
+    const accountKey = provider.accounts.find((account) => account.isDefault)?.key
+    const sendChatSession = async (body) => {
+      status.textContent = ''
+      saveQwenChat.disabled = clearQwenChat.disabled = tokenInput.disabled = deviceInput.disabled = true
+      try {
+        await api(`/api/providers/${encodeURIComponent(provider.id)}/options`, { method: 'POST', body: JSON.stringify({ accountKey, ...body }) })
+        tokenInput.value = ''
+        await refreshLimits({ force: true })
+        await fillUsage(card, provider)
+      } catch (error) {
+        status.textContent = error.message
+      } finally {
+        saveQwenChat.disabled = clearQwenChat.disabled = tokenInput.disabled = deviceInput.disabled = false
+      }
+    }
+    if (saveQwenChat) saveQwenChat.onclick = async () => {
+      const accessToken = tokenInput.value.trim()
+      if (!accessToken) {
+        status.textContent = 'Вставьте token из localStorage chat.qwen.ai'
+        return
+      }
+      let expiresAt
+      try {
+        const payload = JSON.parse(atob(accessToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+        expiresAt = Number(payload.exp) * 1000
+      } catch { expiresAt = undefined }
+      await sendChatSession({ chatAccessToken: accessToken, chatDeviceId: deviceInput.value.trim(), chatExpiresAt: expiresAt })
+    }
+    if (clearQwenChat) clearQwenChat.onclick = async () => {
+      deviceInput.value = ''
+      await sendChatSession({ chatAccessToken: '' })
+    }
   }
   card.querySelectorAll('[data-logout]').forEach((logout) => {
     logout.onclick = async () => {
@@ -620,8 +660,8 @@ async function renderSideLimits(usageRequest) {
     sideLimitsUpdated.removeAttribute('title')
   }
   scheduleLimitsRefresh()
-  const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => id === 'codex' || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription || usage.paymentBlocked)
-  const signature = JSON.stringify(rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, id === 'codex' ? usage.plan : undefined, subscriptionDate]))
+  const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => manualSubscriptionProviders.has(id) || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription || usage.paymentBlocked)
+  const signature = JSON.stringify(rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, manualSubscriptionProviders.has(id) ? usage.plan : undefined, subscriptionDate]))
   sideLimits.hidden = false
   sideLimitRows.hidden = !rows.length
   if (!rows.length) {
@@ -661,17 +701,23 @@ function sideLimit(provider) {
   return section
 }
 
+const manualSubscriptionProviders = new Set(['codex', 'qwen-code'])
+const manualSubscriptionHints = {
+  codex: 'Укажите дату из настроек оплаты ChatGPT. Чтобы удалить её, очистите поле и сохраните.',
+  'qwen-code': 'Если срок Plus/Pro не подтянулся из chat.qwen.ai, укажите дату вручную. Чтобы удалить, очистите поле и сохраните.',
+}
+
 function usageStatusLines(usage, providerId, subscriptionDate) {
   const lines = []
-  if (providerId === 'codex') {
+  if (manualSubscriptionProviders.has(providerId)) {
     const plan = document.createElement('div')
     plan.className = 'small text-body-secondary mb-0'
     const planName = Object.hasOwn(codexPlanNames, usage.plan) ? codexPlanNames[usage.plan] : usage.plan
     plan.textContent = `Тариф: ${planName || 'не определён'}`
     const date = document.createElement('div')
     date.className = 'small text-body-secondary mb-0'
-    date.dataset.codexSubscriptionDate = subscriptionDate || ''
-    paintCodexSubscriptionDate(date)
+    date.dataset.manualSubscriptionDate = subscriptionDate || ''
+    paintManualSubscriptionDate(date)
     lines.push(plan, date)
   }
   if (usage.subscription) {
@@ -701,8 +747,8 @@ function usageStatusLines(usage, providerId, subscriptionDate) {
 const codexPlanNames = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', team: 'Business', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' }
 const subscriptionDayCount = new Intl.PluralRules('ru-RU')
 
-function paintCodexSubscriptionDate(node) {
-  const value = node.dataset.codexSubscriptionDate
+function paintManualSubscriptionDate(node) {
+  const value = node.dataset.manualSubscriptionDate
   const now = new Date()
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
   const days = (Date.parse(value) - today) / 86400000
@@ -802,7 +848,7 @@ function tickSideResets() {
   paintLimitsUpdated()
   if (document.hidden) return
   document.querySelectorAll('[data-subscription-status]').forEach(paintSubscription)
-  document.querySelectorAll('[data-codex-subscription-date]').forEach(paintCodexSubscriptionDate)
+  document.querySelectorAll('[data-manual-subscription-date]').forEach(paintManualSubscriptionDate)
   if (sideLimits.hidden) return
   sideLimits.querySelectorAll('[data-reset]').forEach((node) => {
     const at = Number(node.dataset.reset)
@@ -1420,6 +1466,7 @@ function formatPublishedAt(value) {
 }
 
 function renderUpdate(update) {
+  if (update.platform) updatePlatformId = update.platform
   const banner = document.querySelector('#update-banner')
   const info = document.querySelector('#update-info')
   const checkNow = document.querySelector('#update-check-now')
@@ -1453,24 +1500,40 @@ function renderUpdate(update) {
   }
 }
 
+let updatePlatformId = 'win'
+
+function updateRestartHint(platform = updatePlatformId) {
+  if (platform === 'linux') return 'Сервер не вернулся. Запустите ./start.sh или systemctl start sub-to-api и проверьте settings/update.log.'
+  return 'Сервер не вернулся. Запустите start.bat и проверьте settings/update.log.'
+}
+
+function paintUpdateStatus(nodes, text, kind = 'info') {
+  const color = kind === 'error' ? 'text-danger' : kind === 'ok' ? 'text-success' : 'text-body-secondary'
+  for (const node of nodes) {
+    if (!node) continue
+    node.textContent = text
+    node.className = node.id === 'update-status' ? `small mt-1 ${color}` : `small mb-0 ${color}`
+  }
+}
+
 async function loadUpdate() {
   renderUpdate(await api('/api/update'))
 }
 
 async function waitForRestart(expected, statuses = [document.querySelector('#update-status')]) {
-  const status = { set textContent(text) { statuses.forEach((node) => { node.textContent = text }) } }
   const deadline = Date.now() + 120_000
   await new Promise((resolve) => setTimeout(resolve, 2000))
   while (Date.now() < deadline) {
     try {
       const update = await fetch('/api/update', { headers: sessionStorage.getItem('settingsKey') ? { 'x-settings-key': sessionStorage.getItem('settingsKey') } : {} }).then((response) => response.json())
+      if (update.platform) updatePlatformId = update.platform
       if (update.current === expected) {
-        status.textContent = 'Готово, перезагружаю…'
+        paintUpdateStatus(statuses, 'Готово, перезагружаю…', 'ok')
         location.reload()
         return
       }
       if (update.current) {
-        status.textContent = 'Обновление не применилось, см. settings/update.log'
+        paintUpdateStatus(statuses, 'Обновление не применилось, см. settings/update.log', 'error')
         updateInstalling = false
         document.querySelectorAll('#update-install, #ud-install').forEach((node) => { node.disabled = false })
         return
@@ -1478,23 +1541,24 @@ async function waitForRestart(expected, statuses = [document.querySelector('#upd
     } catch { /* сервер ещё перезапускается */ }
     await new Promise((resolve) => setTimeout(resolve, 1500))
   }
-  status.textContent = 'Сервер не вернулся. Запустите start.bat и проверьте settings/update.log.'
+  paintUpdateStatus(statuses, updateRestartHint(), 'error')
+  updateInstalling = false
+  document.querySelectorAll('#update-install, #ud-install').forEach((node) => { node.disabled = false })
 }
 
 async function installUpdate(button, version, ...statuses) {
   if (!confirm(`Установить ${version}? Программа перезапустится, текущие запросы прервутся.`)) return
-  const say = (text) => statuses.forEach((node) => { node.textContent = text })
   document.querySelectorAll('#update-install, #ud-install').forEach((node) => { node.disabled = true })
   updateInstalling = true
-  say('Скачиваю…')
+  paintUpdateStatus(statuses, 'Скачиваю…')
   try {
     const result = await api('/api/update/install', { method: 'POST', body: '{}' })
-    say('Перезапуск…')
+    paintUpdateStatus(statuses, 'Перезапуск…')
     await waitForRestart(result.version, statuses)
   } catch (error) {
     updateInstalling = false
     document.querySelectorAll('#update-install, #ud-install').forEach((node) => { node.disabled = false })
-    say(error.message)
+    paintUpdateStatus(statuses, error.message, 'error')
   }
 }
 document.querySelector('#update-install').onclick = (event) => installUpdate(event.currentTarget, document.querySelector('#update-version').textContent, document.querySelector('#update-status'))
@@ -1515,32 +1579,25 @@ function renderUpdateDialog(update, note) {
   install.hidden = !(update.supported && update.available)
   install.disabled = updateInstalling
   dialog.querySelector('#ud-check').disabled = update.state === 'checking' || updateInstalling
-  status.className = 'small mb-0'
-  if (note) status.textContent = note
-  else if (!update.supported) status.textContent = 'Автообновление работает в портативной сборке. При запуске из исходников обновляйте папку через git.'
-  else if (update.state === 'error' && update.error) {
-    status.textContent = `Ошибка: ${update.error}`
-    status.classList.add('text-danger')
-  } else if (update.available) {
-    status.textContent = `Доступна новая версия v${update.latest}.`
-    status.classList.add('text-success')
-  } else if (update.latest) status.textContent = 'Установлена последняя версия.'
-  else status.textContent = ''
+  if (note) paintUpdateStatus([status], note)
+  else if (!update.supported) paintUpdateStatus([status], 'Автообновление работает в портативной сборке. При запуске из исходников обновляйте папку через git.')
+  else if (update.state === 'error' && update.error) paintUpdateStatus([status], `Ошибка: ${update.error}`, 'error')
+  else if (update.available) paintUpdateStatus([status], `Доступна новая версия v${update.latest}.`, 'ok')
+  else if (update.latest) paintUpdateStatus([status], 'Установлена последняя версия.')
+  else paintUpdateStatus([status], '')
 }
 
 async function checkUpdateInDialog() {
   const dialog = document.querySelector('#update-dialog')
   const check = dialog.querySelector('#ud-check')
   check.disabled = true
-  dialog.querySelector('#ud-status').className = 'small mb-0 text-body-secondary'
-  dialog.querySelector('#ud-status').textContent = 'Проверяю…'
+  paintUpdateStatus([dialog.querySelector('#ud-status')], 'Проверяю…')
   try {
     const update = await api('/api/update/check', { method: 'POST', body: '{}' })
     renderUpdate(update)
     renderUpdateDialog(update)
   } catch (error) {
-    dialog.querySelector('#ud-status').textContent = error.message
-    dialog.querySelector('#ud-status').classList.add('text-danger')
+    paintUpdateStatus([dialog.querySelector('#ud-status')], error.message, 'error')
   } finally {
     check.disabled = updateInstalling
   }

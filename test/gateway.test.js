@@ -52,7 +52,7 @@ test('manual Codex subscription date is validated, saved per account and indepen
   })
   const save = (subscriptionDate, accountKey = 'first') => service.setProviderOptions('codex', { accountKey, subscriptionDate })
   await assert.rejects(save('2026-02-30'), { status: 400 })
-  await assert.rejects(save('2026-12-20', 'second'), { status: 409 })
+  await assert.rejects(save('2026-12-20', 'second'), /Основной аккаунт изменился/)
   assert.equal((await service.usageAll()).providers[0].subscriptionDate, '')
   await save('2026-12-20')
   const saved = (await service.usageAll()).providers[0]

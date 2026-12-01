@@ -176,7 +176,7 @@ export class GatewayService {
         enabled: providerEnabled(state.settings, adapter.id),
         clientId: adapter.id === 'antigravity' ? state.settings.antigravityClientId : undefined,
         ...(adapter.id === 'grokbot' ? { showAllModels: Boolean(state.settings.providerOptions?.grokbot?.showAllModels) } : {}),
-        ...(adapter.id === 'codex' ? { subscriptionDate: codexSubscriptionDate(state) } : {}),
+        ...(hasManualSubscriptionDate(adapter.id) ? { subscriptionDate: manualSubscriptionDate(state, adapter.id) } : {}),
         accounts,
       })
     }
@@ -249,21 +249,31 @@ export class GatewayService {
 
   async setProviderOptions(providerId, options) {
     const adapter = this.registry.get(providerId)
-    if (adapter.id === 'codex') {
+    if (adapter.id === 'qwen-code' && options && ('chatAccessToken' in options || 'chatDeviceId' in options || 'chatExpiresAt' in options)) {
+      if (typeof adapter.setChatSession !== 'function') throw Object.assign(new Error('Qwen Code не поддерживает chat-сессию'), { status: 400 })
+      const result = await adapter.setChatSession(options.accountKey, {
+        accessToken: options.chatAccessToken,
+        deviceId: options.chatDeviceId,
+        expiresAt: options.chatExpiresAt,
+      })
+      this.usageCache.delete('qwen-code')
+      return { id: providerId, chatSession: result }
+    }
+    if (hasManualSubscriptionDate(adapter.id)) {
       const { subscriptionDate, accountKey } = options ?? {}
       if (typeof accountKey !== 'string' || !accountKey || (subscriptionDate !== '' && !validSubscriptionDate(subscriptionDate))) {
         throw Object.assign(new Error('Укажите аккаунт и корректную дату в формате ГГГГ-ММ-ДД'), { status: 400 })
       }
       await this.store.update((state) => {
-        const bucket = state.accounts.codex
+        const bucket = state.accounts[adapter.id]
         if (bucket?.default !== accountKey || !Object.hasOwn(bucket?.accounts ?? {}, accountKey)) {
-          throw Object.assign(new Error('Основной аккаунт Codex изменился. Обновите страницу.'), { status: 409 })
+          throw Object.assign(new Error('Основной аккаунт изменился. Обновите страницу.'), { status: 409 })
         }
         state.settings.providerOptions ??= {}
-        const codex = state.settings.providerOptions.codex ??= {}
-        const dates = { ...codex.subscriptionDates, [accountKey]: subscriptionDate }
+        const optionsBucket = state.settings.providerOptions[adapter.id] ??= {}
+        const dates = { ...optionsBucket.subscriptionDates, [accountKey]: subscriptionDate }
         if (!subscriptionDate) delete dates[accountKey]
-        codex.subscriptionDates = dates
+        optionsBucket.subscriptionDates = dates
       })
       return { id: providerId, subscriptionDate }
     }
@@ -380,7 +390,7 @@ export class GatewayService {
         label: adapter.label,
         accounts,
         ...(usage ? { usage } : {}),
-        ...(adapter.id === 'codex' ? { subscriptionDate: codexSubscriptionDate(state) } : {}),
+        ...(hasManualSubscriptionDate(adapter.id) ? { subscriptionDate: manualSubscriptionDate(state, adapter.id) } : {}),
         ...(error ? { error } : {}),
       })
     }
@@ -933,9 +943,13 @@ function validSubscriptionDate(value) {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value
 }
 
-function codexSubscriptionDate(state) {
-  const key = state.accounts?.codex?.default
-  const dates = state.settings.providerOptions?.codex?.subscriptionDates
+function hasManualSubscriptionDate(providerId) {
+  return providerId === 'codex' || providerId === 'qwen-code'
+}
+
+function manualSubscriptionDate(state, providerId) {
+  const key = state.accounts?.[providerId]?.default
+  const dates = state.settings.providerOptions?.[providerId]?.subscriptionDates
   const date = key && dates && Object.hasOwn(dates, key) ? dates[key] : ''
   return validSubscriptionDate(date) ? date : ''
 }

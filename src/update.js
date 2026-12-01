@@ -180,6 +180,7 @@ export class Updater {
     const latest = this.release?.version
     return {
       supported: this.supported,
+      platform: updatePlatform(this.platform),
       current: this.currentVersion,
       latest: latest ?? null,
       available: Boolean(latest && compareVersions(latest, this.currentVersion) > 0 && this.release?.archive),
