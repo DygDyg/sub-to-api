@@ -81,6 +81,7 @@
     .provider-mark.grok { --provider-mark: #333; }
     .provider-mark.grokbot { --provider-mark: #111; }
     .provider-mark.copilot { --provider-mark: #1f6feb; }
+    .provider-mark.qwen-code { --provider-mark: #615ced; }
     .provider-mark.antigravity { --provider-mark: #4285f4; }
     .provider-mark.custom { --provider-mark: #6f42c1; position: relative; overflow: hidden; }
     .provider-mark b { font: inherit; }
@@ -98,7 +99,7 @@
     #providers:empty::before { content: "Нет подключённых провайдеров. Нажмите «Добавить», чтобы войти в подписку."; }
     .model-list, #pool-members { max-height: 20rem; overflow: auto; }
     .model-option { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .75rem; padding-left: 0; cursor: pointer; }
-    .model-option[hidden] { display: none; }
+    .model-option[hidden], #connect-form[hidden] { display: none; }
     .model-option .form-check-input { float: none; margin-left: 0; }
     .model-option-text { display: grid; gap: .25rem; min-width: 0; overflow-wrap: anywhere; }
     dialog.pool-dialog { width: min(40rem, calc(100% - 2rem)); }
@@ -258,6 +259,7 @@
                 <input class="form-control" name="clientId" placeholder="Google OAuth client ID">
                 <input class="form-control" name="callback" placeholder="Callback URL или код">
                 <p class="text-body-secondary small mb-0" data-instructions></p>
+                <a data-auth-link hidden target="_blank" rel="noopener noreferrer">Открыть страницу входа</a>
                 <div class="d-flex gap-2">
                   <button type="button" class="btn btn-primary" id="connect-finish">Завершить вход</button>
                   <button type="button" class="btn btn-outline-secondary" id="connect-cancel">Отмена</button>

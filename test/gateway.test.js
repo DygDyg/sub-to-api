@@ -36,6 +36,37 @@ test('usage cache collapses repeat lookups and keeps the last good snapshot', as
   assert.equal(all.providers[0].usage.windows[0].usedPercent, 3)
 })
 
+test('manual Codex subscription date is validated, saved per account and independent of usage', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sub-to-api-codex-date-'))
+  const store = new Store(join(dir, 'state.json'))
+  const provider = new BaseProvider('codex', 'ChatGPT / Codex')
+  provider.listAccounts = async () => {
+    const bucket = (await store.read()).accounts.codex
+    return Object.keys(bucket.accounts).map((key) => ({ key, isDefault: key === bucket.default }))
+  }
+  provider.usage = async () => ({ supported: true, plan: 'plus', windows: [], fetchedAt: Date.now() })
+  const service = new GatewayService(store, new ProviderRegistry([provider]))
+  await store.update((state) => {
+    state.accounts.codex = { default: 'first', accounts: { first: {}, second: {} } }
+    state.settings.providerOptions = { codex: { clientVersion: 'auto' } }
+  })
+  const save = (subscriptionDate, accountKey = 'first') => service.setProviderOptions('codex', { accountKey, subscriptionDate })
+  await assert.rejects(save('2026-02-30'), { status: 400 })
+  await assert.rejects(save('2026-12-20', 'second'), { status: 409 })
+  assert.equal((await service.usageAll()).providers[0].subscriptionDate, '')
+  await save('2026-12-20')
+  const saved = (await service.usageAll()).providers[0]
+  assert.equal(saved.subscriptionDate, '2026-12-20')
+  assert.equal(saved.usage.plan, 'plus')
+  assert.equal((await service.overview()).providers[0].subscriptionDate, '2026-12-20')
+  assert.equal((await store.read()).settings.providerOptions.codex.clientVersion, 'auto')
+  await store.update((state) => { state.accounts.codex.default = 'second' })
+  assert.equal((await service.usageAll()).providers[0].subscriptionDate, '')
+  await store.update((state) => { state.accounts.codex.default = 'first' })
+  await save('')
+  assert.equal((await service.usageAll()).providers[0].subscriptionDate, '')
+})
+
 test('model catalog is cached and refresh bypasses it', async () => {
   let calls = 0
   const provider = new BaseProvider('grok', 'Grok')

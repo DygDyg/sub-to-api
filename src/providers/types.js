@@ -1,6 +1,6 @@
-/** @typedef {'codex' | 'claude' | 'grok' | 'grokbot' | 'copilot' | 'antigravity'} ProviderId */
+/** @typedef {'codex' | 'claude' | 'grok' | 'grokbot' | 'copilot' | 'antigravity' | 'qwen-code'} ProviderId */
 
-export const PROVIDER_IDS = ['codex', 'claude', 'grok', 'grokbot', 'copilot', 'antigravity']
+export const PROVIDER_IDS = ['codex', 'claude', 'grok', 'grokbot', 'copilot', 'antigravity', 'qwen-code']
 
 export const PROVIDER_LABELS = {
   codex: 'ChatGPT / Codex',
@@ -9,6 +9,7 @@ export const PROVIDER_LABELS = {
   grokbot: 'Grok Bot',
   copilot: 'GitHub Copilot',
   antigravity: 'Google Antigravity',
+  'qwen-code': 'Qwen Code',
 }
 
 /**

@@ -241,6 +241,7 @@ function renderProvider(provider, opened) {
     <div class="card-body vstack gap-3">
       <ul class="list-group">${accounts}</ul>
       <div data-usage class="vstack gap-3"><p class="text-body-secondary mb-0">Квота загружается…</p></div>
+      ${provider.id === 'codex' && provider.accounts.some((account) => account.isDefault) ? `<div class="vstack gap-1"><label class="small" for="codex-subscription-date">Дата продления или окончания подписки</label><div class="d-flex flex-wrap gap-2"><input id="codex-subscription-date" class="form-control form-control-sm w-auto" type="date" value="${escape(provider.subscriptionDate || '')}"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-subscription-date>Сохранить дату</button></div><div class="small text-body-secondary">Укажите дату из настроек оплаты ChatGPT. Чтобы удалить её, очистите поле и сохраните.</div></div>` : ''}
       ${provider.id === 'grokbot' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели Cursor <span class="text-body-secondary">для теста, это не список Grok Bot</span></span></label>` : ''}
       <div data-models><p class="text-body-secondary mb-0">Модели загружаются…</p></div>
       <p class="error small mb-0" data-status></p>
@@ -289,6 +290,20 @@ function renderProvider(provider, opened) {
       card.querySelector('[data-status]').textContent = error.message
     } finally { input.disabled = false }
   })
+  const saveDate = card.querySelector('[data-save-subscription-date]')
+  if (saveDate) saveDate.onclick = async () => {
+    const input = card.querySelector('#codex-subscription-date')
+    const status = card.querySelector('[data-status]')
+    const accountKey = provider.accounts.find((account) => account.isDefault)?.key
+    saveDate.disabled = input.disabled = true
+    status.textContent = ''
+    try {
+      await api('/api/providers/codex/options', { method: 'POST', body: JSON.stringify({ accountKey, subscriptionDate: input.value }) })
+      await refreshLimits()
+    } catch (error) {
+      status.textContent = error.message
+    } finally { saveDate.disabled = input.disabled = false }
+  }
   card.querySelectorAll('[data-logout]').forEach((logout) => {
     logout.onclick = async () => {
       await api(`/api/providers/${provider.id}/accounts/${encodeURIComponent(logout.dataset.logout)}`, { method: 'DELETE' })
@@ -320,7 +335,14 @@ function openConnect(available) {
       try {
         const login = await api(`/api/providers/${current}/login`, { method: 'POST', body: JSON.stringify({ clientId: form.querySelector('[name="clientId"]').value }) })
         const url = login.authorizeUrl || login.verificationUrl
-        if (url) window.open(url, '_blank', 'noopener')
+        const authLink = form.querySelector('[data-auth-link]')
+        authLink.hidden = !url
+        if (url) {
+          authLink.href = url
+          window.open(url, '_blank', 'noopener')
+        } else authLink.removeAttribute('href')
+        form.querySelector('[name="callback"]').hidden = Boolean(login.userCode)
+        form.querySelector('[name="clientId"]').hidden = current === 'qwen-code'
         form.hidden = false
         form.querySelector('[data-instructions]').textContent = login.userCode ? `Код: ${login.userCode}. ${login.instructions}` : login.instructions
       } catch (error) { status.textContent = error.message }
@@ -402,7 +424,7 @@ function providerId(value) {
 function providerMark(provider, label = provider) {
   const id = providerId(provider)
   const custom = customProviderList.find((item) => item.id === id)
-  const glyph = { codex: 'O', claude: 'A', grok: 'X', grokbot: 'B', copilot: 'C', antigravity: 'G' }[id] ?? 'API'
+  const glyph = { codex: 'O', claude: 'A', grok: 'X', grokbot: 'B', copilot: 'C', antigravity: 'G', 'qwen-code': 'Q' }[id] ?? 'API'
   const builtInLogo = ['codex', 'claude', 'grok', 'grokbot', 'copilot', 'antigravity'].includes(id) ? `/providers/${id}.png` : ''
   let favicon = builtInLogo ? `<img src="${builtInLogo}" alt="" aria-hidden="true">` : ''
   if (!favicon && custom?.baseUrl) favicon = `<img src="/api/providers/${encodeURIComponent(id)}/favicon" alt="" aria-hidden="true">`
@@ -598,8 +620,8 @@ async function renderSideLimits(usageRequest) {
     sideLimitsUpdated.removeAttribute('title')
   }
   scheduleLimitsRefresh()
-  const rows = (payload.providers ?? []).filter(({ usage }) => usage?.windows?.length || usage?.balance || usage?.balanceNote || usage?.notice || usage?.subscription || usage?.paymentBlocked)
-  const signature = JSON.stringify(rows.map(({ id, label, usage }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked]))
+  const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => id === 'codex' || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription || usage.paymentBlocked)
+  const signature = JSON.stringify(rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, id === 'codex' ? usage.plan : undefined, subscriptionDate]))
   sideLimits.hidden = false
   sideLimitRows.hidden = !rows.length
   if (!rows.length) {
@@ -622,7 +644,7 @@ function sideLimit(provider) {
   label.innerHTML = `${providerMark(provider.id, provider.label)}<span>${escape(provider.label)}</span>`
   label.className = 'model-with-provider'
   name.append(label)
-  section.append(name, ...usageStatusLines(provider.usage))
+  section.append(name, ...usageStatusLines(provider.usage, provider.id, provider.subscriptionDate))
   if (provider.usage.balance) {
     const balance = document.createElement('div')
     balance.className = 'small text-body-secondary'
@@ -639,8 +661,19 @@ function sideLimit(provider) {
   return section
 }
 
-function usageStatusLines(usage) {
+function usageStatusLines(usage, providerId, subscriptionDate) {
   const lines = []
+  if (providerId === 'codex') {
+    const plan = document.createElement('div')
+    plan.className = 'small text-body-secondary mb-0'
+    const planName = Object.hasOwn(codexPlanNames, usage.plan) ? codexPlanNames[usage.plan] : usage.plan
+    plan.textContent = `Тариф: ${planName || 'не определён'}`
+    const date = document.createElement('div')
+    date.className = 'small text-body-secondary mb-0'
+    date.dataset.codexSubscriptionDate = subscriptionDate || ''
+    paintCodexSubscriptionDate(date)
+    lines.push(plan, date)
+  }
   if (usage.subscription) {
     const node = document.createElement('div')
     node.className = 'small mb-0'
@@ -663,6 +696,24 @@ function usageStatusLines(usage) {
     lines.push(node)
   }
   return lines
+}
+
+const codexPlanNames = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', team: 'Business', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' }
+const subscriptionDayCount = new Intl.PluralRules('ru-RU')
+
+function paintCodexSubscriptionDate(node) {
+  const value = node.dataset.codexSubscriptionDate
+  const now = new Date()
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const days = (Date.parse(value) - today) / 86400000
+  let text = 'Дата подписки не указана'
+  if (Number.isFinite(days)) {
+    const date = value.split('-').reverse().join('.')
+    const units = { one: 'день', few: 'дня', many: 'дней', other: 'дней' }
+    text = days < 0 ? `Указанная дата прошла · ${date}` : days === 0 ? `Указанная дата — сегодня · ${date}` : `До указанной даты: ${days} ${units[subscriptionDayCount.select(days)]} · ${date}`
+    text += ' (вручную)'
+  }
+  if (node.textContent !== text) node.textContent = text
 }
 
 function paintSubscription(node) {
@@ -751,6 +802,7 @@ function tickSideResets() {
   paintLimitsUpdated()
   if (document.hidden) return
   document.querySelectorAll('[data-subscription-status]').forEach(paintSubscription)
+  document.querySelectorAll('[data-codex-subscription-date]').forEach(paintCodexSubscriptionDate)
   if (sideLimits.hidden) return
   sideLimits.querySelectorAll('[data-reset]').forEach((node) => {
     const at = Number(node.dataset.reset)
@@ -781,8 +833,8 @@ function usageAmount(item) {
 
 async function fillUsage(card, provider, usageRequest) {
   const payload = await usageRequest
-  const usage = payload.providers?.find((item) => item.id === provider.id)?.usage
-    ?? (payload.error ? { windows: [], error: payload.error } : { windows: [], error: 'Нет данных о квоте' })
+  const info = payload.providers?.find((item) => item.id === provider.id)
+  const usage = info?.usage ?? { windows: [], error: info?.error || payload.error || 'Нет данных о квоте' }
   const target = card.querySelector('[data-usage]')
   if (!target) return
   const notes = []
@@ -801,7 +853,7 @@ async function fillUsage(card, provider, usageRequest) {
   } else {
     target.innerHTML = `<p class="text-body-secondary mb-0">${escape(usage.error || 'Нет данных о квоте')}</p>`
   }
-  target.prepend(...usageStatusLines(usage))
+  target.prepend(...usageStatusLines(usage, provider.id, info?.subscriptionDate ?? provider.subscriptionDate))
 }
 
 async function api(path, options = {}) {

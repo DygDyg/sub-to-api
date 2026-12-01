@@ -17,6 +17,7 @@ import { GrokProvider } from './providers/grok.js'
 import { GrokBotProvider } from './providers/grokbot.js'
 import { CopilotProvider } from './providers/copilot.js'
 import { AntigravityProvider } from './providers/antigravity.js'
+import { QwenCodeProvider } from './providers/qwen-code.js'
 
 // Параметры запуска:
 //   --console  показать окно консоли с логом (портативная сборка собрана без консоли)
@@ -46,6 +47,7 @@ async function main() {
     new GrokBotProvider(store),
     new CopilotProvider(store),
     new AntigravityProvider(store),
+    new QwenCodeProvider(store),
   ])
   const service = new GatewayService(store, registry)
   await service.reloadCustom()

@@ -176,6 +176,7 @@ export class GatewayService {
         enabled: providerEnabled(state.settings, adapter.id),
         clientId: adapter.id === 'antigravity' ? state.settings.antigravityClientId : undefined,
         ...(adapter.id === 'grokbot' ? { showAllModels: Boolean(state.settings.providerOptions?.grokbot?.showAllModels) } : {}),
+        ...(adapter.id === 'codex' ? { subscriptionDate: codexSubscriptionDate(state) } : {}),
         accounts,
       })
     }
@@ -246,9 +247,26 @@ export class GatewayService {
     return this.codexVersions()
   }
 
-  /** Тестовый полный каталог Cursor для Grok Bot. Остальные провайдеры его не имеют. */
   async setProviderOptions(providerId, options) {
     const adapter = this.registry.get(providerId)
+    if (adapter.id === 'codex') {
+      const { subscriptionDate, accountKey } = options ?? {}
+      if (typeof accountKey !== 'string' || !accountKey || (subscriptionDate !== '' && !validSubscriptionDate(subscriptionDate))) {
+        throw Object.assign(new Error('Укажите аккаунт и корректную дату в формате ГГГГ-ММ-ДД'), { status: 400 })
+      }
+      await this.store.update((state) => {
+        const bucket = state.accounts.codex
+        if (bucket?.default !== accountKey || !Object.hasOwn(bucket?.accounts ?? {}, accountKey)) {
+          throw Object.assign(new Error('Основной аккаунт Codex изменился. Обновите страницу.'), { status: 409 })
+        }
+        state.settings.providerOptions ??= {}
+        const codex = state.settings.providerOptions.codex ??= {}
+        const dates = { ...codex.subscriptionDates, [accountKey]: subscriptionDate }
+        if (!subscriptionDate) delete dates[accountKey]
+        codex.subscriptionDates = dates
+      })
+      return { id: providerId, subscriptionDate }
+    }
     if (adapter.id !== 'grokbot' || typeof options?.showAllModels !== 'boolean') {
       throw Object.assign(new Error('Неизвестная настройка провайдера'), { status: 400 })
     }
@@ -286,8 +304,16 @@ export class GatewayService {
   }
 
   /** @param {string} provider @param {any} input */
-  completeLogin(provider, input) {
-    return this.registry.get(provider).completeLogin(input ?? {})
+  async completeLogin(provider, input) {
+    const account = await this.registry.get(provider).completeLogin(input ?? {})
+    this.#clearProviderCache(provider)
+    return account
+  }
+
+  #clearProviderCache(provider) {
+    this.usageCache.delete(provider)
+    this.modelCache.delete(`${provider}:chat`)
+    this.modelCache.delete(`${provider}:media`)
   }
 
   /** @param {string} provider */
@@ -298,13 +324,13 @@ export class GatewayService {
   /** @param {string} provider @param {string} key */
   async removeAccount(provider, key) {
     await this.registry.get(provider).removeAccount(key)
-    this.usageCache.delete(provider)
+    this.#clearProviderCache(provider)
   }
 
   /** @param {string} provider @param {string} key */
   async setDefault(provider, key) {
     await this.registry.get(provider).setDefaultAccount(key)
-    this.usageCache.delete(provider)
+    this.#clearProviderCache(provider)
   }
 
   /** @param {string} provider @param {AbortSignal} [signal] @param {boolean} [refresh] */
@@ -336,7 +362,8 @@ export class GatewayService {
   /** @param {AbortSignal} [signal] @param {boolean} [refresh] */
   async usageAll(signal, refresh = false) {
     const providers = []
-    const settings = typeof this.store.read === 'function' ? (await this.store.read()).settings : {}
+    const state = typeof this.store.read === 'function' ? await this.store.read() : { settings: {} }
+    const settings = state.settings
     for (const adapter of this.registry.list()) {
       if (!providerEnabled(settings, adapter.id)) continue
       const accounts = await adapter.listAccounts().catch((error) => [{ key: 'error', label: error.message, isDefault: false }])
@@ -353,6 +380,7 @@ export class GatewayService {
         label: adapter.label,
         accounts,
         ...(usage ? { usage } : {}),
+        ...(adapter.id === 'codex' ? { subscriptionDate: codexSubscriptionDate(state) } : {}),
         ...(error ? { error } : {}),
       })
     }
@@ -897,6 +925,19 @@ function renameProviderRefs(settings, from, to) {
     settings.enabledModels[to] = settings.enabledModels[from]
     delete settings.enabledModels[from]
   }
+}
+
+function validSubscriptionDate(value) {
+  if (typeof value !== 'string' || !/^(?:19|20|21)\d{2}-\d{2}-\d{2}$/.test(value)) return false
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value
+}
+
+function codexSubscriptionDate(state) {
+  const key = state.accounts?.codex?.default
+  const dates = state.settings.providerOptions?.codex?.subscriptionDates
+  const date = key && dates && Object.hasOwn(dates, key) ? dates[key] : ''
+  return validSubscriptionDate(date) ? date : ''
 }
 
 function providerEnabled(settings, providerId) {
