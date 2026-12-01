@@ -494,7 +494,6 @@ export class QwenCodeProvider extends SessionProvider {
                 : { status: 'active' },
             }
           : { subscription: { status: 'none' } }),
-        notice: 'Остаток недельных кредитов берётся из chat.qwen.ai, а не из входа Qwen Code. Пока снимка нет — здесь появится время сброса после 402.',
         fetchedAt: Date.now(),
       }
     } catch (error) {

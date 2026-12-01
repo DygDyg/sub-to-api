@@ -723,24 +723,38 @@ function providerLimitsSpoiler(provider) {
 function usageStatusLines(usage, providerId, subscriptionDate) {
   const lines = []
   if (manualSubscriptionProviders.has(providerId)) {
-    const plan = document.createElement('div')
-    plan.className = 'small text-body-secondary mb-0'
     const planName = Object.hasOwn(codexPlanNames, usage.plan) ? codexPlanNames[usage.plan] : usage.plan
-    plan.textContent = `Тариф: ${planName || 'не определён'}`
-    const date = document.createElement('div')
-    date.className = 'small text-body-secondary mb-0'
-    date.dataset.manualSubscriptionDate = subscriptionDate || ''
-    paintManualSubscriptionDate(date)
-    lines.push(plan, date)
+    if (planName) {
+      const plan = document.createElement('div')
+      plan.className = 'small text-body-secondary mb-0'
+      plan.textContent = `Тариф: ${planName}`
+      lines.push(plan)
+    }
+    if (subscriptionDate) {
+      const date = document.createElement('div')
+      date.className = 'small text-body-secondary mb-0'
+      date.dataset.manualSubscriptionDate = subscriptionDate
+      paintManualSubscriptionDate(date)
+      lines.push(date)
+    }
   }
   if (usage.subscription) {
-    const node = document.createElement('div')
-    node.className = 'small mb-0'
     const { status, expiresAt, periodEndsAt } = usage.subscription
-    node.dataset.subscriptionStatus = status
-    node.dataset.subscriptionDate = String(expiresAt ?? periodEndsAt ?? '')
-    paintSubscription(node)
-    lines.push(node)
+    const at = Number(expiresAt ?? periodEndsAt ?? '')
+    const hasDate = Number.isFinite(at) && at > 0
+    // Без даты «активна» / «нет подписки» только раздувает карточку лимитов.
+    if (status === 'active' && !hasDate) {
+      // skip
+    } else if (status === 'none' && !hasDate) {
+      // skip
+    } else {
+      const node = document.createElement('div')
+      node.className = 'small mb-0'
+      node.dataset.subscriptionStatus = status
+      node.dataset.subscriptionDate = String(expiresAt ?? periodEndsAt ?? '')
+      paintSubscription(node)
+      if (!node.hidden) lines.push(node)
+    }
   }
   if (usage.paymentBlocked) {
     const node = document.createElement('div')
@@ -765,13 +779,15 @@ function paintManualSubscriptionDate(node) {
   const now = new Date()
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
   const days = (Date.parse(value) - today) / 86400000
-  let text = 'Дата подписки не указана'
-  if (Number.isFinite(days)) {
-    const date = value.split('-').reverse().join('.')
-    const units = { one: 'день', few: 'дня', many: 'дней', other: 'дней' }
-    text = days < 0 ? `Указанная дата прошла · ${date}` : days === 0 ? `Указанная дата — сегодня · ${date}` : `До указанной даты: ${days} ${units[subscriptionDayCount.select(days)]} · ${date}`
-    text += ' (вручную)'
+  if (!Number.isFinite(days)) {
+    node.hidden = true
+    node.textContent = ''
+    return
   }
+  node.hidden = false
+  const date = value.split('-').reverse().join('.')
+  const units = { one: 'день', few: 'дня', many: 'дней', other: 'дней' }
+  const text = (days < 0 ? `Указанная дата прошла · ${date}` : days === 0 ? `Указанная дата — сегодня · ${date}` : `До указанной даты: ${days} ${units[subscriptionDayCount.select(days)]} · ${date}`) + ' (вручную)'
   if (node.textContent !== text) node.textContent = text
 }
 
@@ -782,11 +798,12 @@ function paintSubscription(node) {
   const end = at > 0 ? new Date(at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : ''
   const text = expired ? `Подписка закончилась${end ? ` · ${end}` : ''}`
     : status === 'expiring' ? (end ? `До окончания подписки: ${resetShort(at)} · ${end}` : 'Подписка без продления · дата окончания неизвестна')
-      : status === 'active' ? (at > Date.now() ? `До конца оплаченного периода: ${resetShort(at)} · ${end}` : end ? 'Оплаченный период истёк · ожидаем обновления' : 'Подписка активна · срок не указан')
-        : 'Нет активной платной подписки'
+      : status === 'active' ? (at > Date.now() ? `До конца оплаченного периода: ${resetShort(at)} · ${end}` : end ? 'Оплаченный период истёк · ожидаем обновления' : '')
+        : status === 'none' ? '' : 'Нет активной платной подписки'
+  node.hidden = !text
   if (node.textContent !== text) node.textContent = text
-  node.classList.toggle('text-warning', expired || status === 'expiring')
-  node.classList.toggle('text-body-secondary', !expired && status !== 'expiring')
+  node.classList.toggle('text-warning', Boolean(text) && (expired || status === 'expiring'))
+  node.classList.toggle('text-body-secondary', Boolean(text) && !expired && status !== 'expiring')
 }
 
 function sideMeter(item) {

@@ -150,7 +150,7 @@ test('Qwen Code usage shows plan and remembers weekly reset after 402', async ()
   assert.equal(before.plan, 'Plus')
   assert.equal(before.subscription.status, 'active')
   assert.equal(before.windows.length, 0)
-  assert.match(before.notice, /chat\.qwen\.ai/)
+  assert.equal(before.notice, undefined)
   assert.deepEqual(await collect(provider.stream(request)), [{
     type: 'error',
     text: qwenQuotaMessage(parseQwenQuota({ error: { code: 'insufficient_quota', quota: { member_type: 'plus', reset_at: resetAt } } })),
