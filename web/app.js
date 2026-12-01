@@ -241,8 +241,7 @@ function renderProvider(provider, opened) {
     <div class="card-body vstack gap-3">
       <ul class="list-group">${accounts}</ul>
       <div data-usage class="vstack gap-3"><p class="text-body-secondary mb-0">Квота загружается…</p></div>
-      ${manualSubscriptionProviders.has(provider.id) && provider.accounts.some((account) => account.isDefault) ? `<div class="vstack gap-1"><label class="small" for="${escape(provider.id)}-subscription-date">Дата продления или окончания подписки</label><div class="d-flex flex-wrap gap-2"><input id="${escape(provider.id)}-subscription-date" class="form-control form-control-sm w-auto" type="date" value="${escape(provider.subscriptionDate || '')}"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-subscription-date>Сохранить дату</button></div><div class="small text-body-secondary">${escape(manualSubscriptionHints[provider.id] || 'Укажите дату из настроек оплаты. Чтобы удалить её, очистите поле и сохраните.')}</div></div>` : ''}
-      ${provider.id === 'qwen-code' && provider.accounts.some((account) => account.isDefault) ? `<div class="vstack gap-1"><label class="small" for="qwen-code-chat-token">Сессия chat.qwen.ai для лимитов</label><input id="qwen-code-chat-token" class="form-control form-control-sm" type="password" autocomplete="off" placeholder="localStorage.token"><input id="qwen-code-chat-device" class="form-control form-control-sm" type="text" autocomplete="off" placeholder="localStorage.qwen_chat_device_id (необязательно)"><div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-qwen-chat-session>Подтянуть лимиты</button><button type="button" class="btn btn-outline-secondary btn-sm" data-clear-qwen-chat-session>Очистить сессию</button></div><div class="small text-body-secondary">Токен живёт ~15 минут. Скопируйте из DevTools → Application → Local Storage на chat.qwen.ai.</div></div>` : ''}
+      ${providerLimitsSpoiler(provider)}
       ${provider.id === 'grokbot' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели Cursor <span class="text-body-secondary">для теста, это не список Grok Bot</span></span></label>` : ''}
       <div data-models><p class="text-body-secondary mb-0">Модели загружаются…</p></div>
       <p class="error small mb-0" data-status></p>
@@ -705,6 +704,20 @@ const manualSubscriptionProviders = new Set(['codex', 'qwen-code'])
 const manualSubscriptionHints = {
   codex: 'Укажите дату из настроек оплаты ChatGPT. Чтобы удалить её, очистите поле и сохраните.',
   'qwen-code': 'Если срок Plus/Pro не подтянулся из chat.qwen.ai, укажите дату вручную. Чтобы удалить, очистите поле и сохраните.',
+}
+
+function providerLimitsSpoiler(provider) {
+  if (!provider.accounts.some((account) => account.isDefault)) return ''
+  const blocks = []
+  if (manualSubscriptionProviders.has(provider.id)) {
+    blocks.push(`<div class="vstack gap-1"><label class="small" for="${escape(provider.id)}-subscription-date">Дата продления или окончания подписки</label><div class="d-flex flex-wrap gap-2"><input id="${escape(provider.id)}-subscription-date" class="form-control form-control-sm w-auto" type="date" value="${escape(provider.subscriptionDate || '')}"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-subscription-date>Сохранить дату</button></div><div class="small text-body-secondary">${escape(manualSubscriptionHints[provider.id] || 'Укажите дату из настроек оплаты. Чтобы удалить её, очистите поле и сохраните.')}</div></div>`)
+  }
+  if (provider.id === 'qwen-code') {
+    blocks.push(`<div class="vstack gap-1"><label class="small" for="qwen-code-chat-token">Сессия chat.qwen.ai для лимитов</label><input id="qwen-code-chat-token" class="form-control form-control-sm" type="password" autocomplete="off" placeholder="localStorage.token"><input id="qwen-code-chat-device" class="form-control form-control-sm" type="text" autocomplete="off" placeholder="localStorage.qwen_chat_device_id (необязательно)"><div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-qwen-chat-session>Подтянуть лимиты</button><button type="button" class="btn btn-outline-secondary btn-sm" data-clear-qwen-chat-session>Очистить сессию</button></div><div class="small text-body-secondary">Токен живёт ~15 минут. Скопируйте из DevTools → Application → Local Storage на chat.qwen.ai.</div></div>`)
+  }
+  if (!blocks.length) return ''
+  const title = provider.id === 'qwen-code' ? 'Настройки лимитов и подписки' : 'Дата подписки'
+  return `<details class="provider-limits-spoiler"><summary class="small text-body-secondary">${escape(title)}</summary><div class="vstack gap-3 mt-2">${blocks.join('')}</div></details>`
 }
 
 function usageStatusLines(usage, providerId, subscriptionDate) {
