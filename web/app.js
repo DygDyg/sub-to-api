@@ -349,7 +349,7 @@ function renderProvider(provider, opened) {
       await load()
     }
   })
-  bindLimitsView(card)
+  bindLimitsView(card, provider.id)
   return card
 }
 
@@ -609,30 +609,83 @@ const limitsViewLabels = {
   notes: 'Примечания: откуда взят остаток, ошибки',
 }
 const defaultLimitsView = Object.fromEntries(limitsViewKeys.map((key) => [key, true]))
-let limitsView = { ...defaultLimitsView }
-try {
-  const saved = JSON.parse(localStorage.getItem('limits-view') || '{}')
-  for (const key of limitsViewKeys) if (typeof saved?.[key] === 'boolean') limitsView[key] = saved[key]
-} catch { /* повреждённые настройки — показываем всё */ }
 
-function limitsViewSpoiler() {
-  const switches = limitsViewKeys.map((key) => `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-limits-view="${key}" ${limitsView[key] ? 'checked' : ''}><span class="form-check-label small">${escape(limitsViewLabels[key])}</span></label>`).join('')
-  return `<details class="provider-limits-spoiler"><summary class="small text-body-secondary">Отображение лимитов</summary><div class="vstack gap-2 mt-2">${switches}<div class="small text-body-secondary">Что показывать в блоке «Лимиты» и в карточках провайдеров. Настройка хранится в этом браузере и действует для всех провайдеров.</div></div></details>`
+function readLimitsViewStore() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('limits-view') || '{}')
+    return saved && typeof saved === 'object' ? saved : {}
+  } catch { return {} } // повреждённые настройки — показываем всё
 }
 
-function bindLimitsView(card) {
+// Настройки отображения: { default: {…}, providers: { id: {…} } }.
+// Старый плоский формат из первой версии становится общим дефолтом.
+let limitsViewStore = readLimitsViewStore()
+if (limitsViewKeys.some((key) => typeof limitsViewStore[key] === 'boolean')) {
+  const flat = {}
+  for (const key of limitsViewKeys) if (typeof limitsViewStore[key] === 'boolean') flat[key] = limitsViewStore[key]
+  limitsViewStore = { default: flat }
+}
+if (!limitsViewStore.default || typeof limitsViewStore.default !== 'object') limitsViewStore.default = {}
+if (!limitsViewStore.providers || typeof limitsViewStore.providers !== 'object') limitsViewStore.providers = {}
+
+function limitsViewFor(providerId) {
+  const override = providerId ? limitsViewStore.providers[providerId] : undefined
+  const view = { ...defaultLimitsView }
+  for (const source of [limitsViewStore.default, override]) {
+    for (const key of limitsViewKeys) if (typeof source?.[key] === 'boolean') view[key] = source[key]
+  }
+  return view
+}
+
+function saveLimitsView() {
+  localStorage.setItem('limits-view', JSON.stringify(limitsViewStore))
+}
+
+function limitsViewSpoiler(providerId) {
+  const view = limitsViewFor(providerId)
+  const switches = limitsViewKeys.map((key) => `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-limits-view="${key}" ${view[key] ? 'checked' : ''}><span class="form-check-label small">${escape(limitsViewLabels[key])}</span></label>`).join('')
+  const hasOverride = Boolean(limitsViewStore.providers[providerId])
+  const scope = providerId
+    ? `Галочки действуют только на этого провайдера. <button type="button" class="btn btn-link btn-sm p-0 align-baseline small" data-limits-view-reset ${hasOverride ? '' : 'disabled'}>Сбросить к общим</button>`
+    : 'Значения по умолчанию для провайдеров без своих настроек.'
+  return `<details class="provider-limits-spoiler"><summary class="small text-body-secondary">Отображение лимитов</summary><div class="vstack gap-2 mt-2">${switches}<div class="small text-body-secondary">${scope} Настройка хранится в этом браузере.</div></div></details>`
+}
+
+function bindLimitsView(card, providerId) {
   card.querySelectorAll('[data-limits-view]').forEach((input) => {
     input.onchange = () => {
-      limitsView[input.dataset.limitsView] = input.checked
-      localStorage.setItem('limits-view', JSON.stringify(limitsView))
+      const bucket = providerId ? (limitsViewStore.providers[providerId] ??= {}) : limitsViewStore.default
+      bucket[input.dataset.limitsView] = input.checked
+      saveLimitsView()
       syncLimitsViewInputs()
       rerenderLimits()
     }
   })
+  const reset = card.querySelector('[data-limits-view-reset]')
+  if (reset) reset.onclick = () => {
+    delete limitsViewStore.providers[providerId]
+    saveLimitsView()
+    syncLimitsViewInputs()
+    rerenderLimits()
+  }
 }
 
 function syncLimitsViewInputs() {
-  document.querySelectorAll('[data-limits-view]').forEach((input) => { input.checked = limitsView[input.dataset.limitsView] !== false })
+  for (const card of providers.children) {
+    const view = limitsViewFor(card.dataset.id)
+    card.querySelectorAll('[data-limits-view]').forEach((input) => { input.checked = view[input.dataset.limitsView] !== false })
+    const reset = card.querySelector('[data-limits-view-reset]')
+    if (reset) reset.disabled = !limitsViewStore.providers[card.dataset.id]
+  }
+  const defaults = limitsViewFor()
+  document.querySelectorAll('#limits-view-defaults [data-limits-view]').forEach((input) => { input.checked = defaults[input.dataset.limitsView] !== false })
+}
+
+const limitsViewDefaults = document.querySelector('[data-limits-view-defaults]')
+if (limitsViewDefaults) {
+  const view = limitsViewFor()
+  limitsViewDefaults.innerHTML = limitsViewKeys.map((key) => `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-limits-view="${key}" ${view[key] ? 'checked' : ''}><span class="form-check-label small">${escape(limitsViewLabels[key])}</span></label>`).join('') + '<div class="small text-body-secondary">Для провайдеров без своих галочек. Свои настройки задаются в карточке провайдера. Хранится в этом браузере.</div>'
+  bindLimitsView(limitsViewDefaults, '')
 }
 
 let lastUsagePayload = null
@@ -707,7 +760,7 @@ async function renderSideLimits(usageRequest) {
   }
   scheduleLimitsRefresh()
   const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => usage.paymentBlocked || manualSubscriptionProviders.has(id) || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription)
-  const signature = JSON.stringify([limitsView, rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, manualSubscriptionProviders.has(id) ? usage.plan : undefined, subscriptionDate])])
+  const signature = JSON.stringify([limitsViewStore, rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, manualSubscriptionProviders.has(id) ? usage.plan : undefined, subscriptionDate])])
   sideLimits.hidden = false
   sideLimitRows.hidden = !rows.length
   if (!rows.length) {
@@ -730,15 +783,16 @@ function sideLimit(provider) {
   label.innerHTML = `${providerMark(provider.id, provider.label)}<span>${escape(provider.label)}</span>`
   label.className = 'model-with-provider'
   name.append(label)
-  section.append(name, ...usageStatusLines(provider.usage, provider.id, provider.subscriptionDate))
-  if (provider.usage.balance && limitsView.balance) {
+  const view = limitsViewFor(provider.id)
+  section.append(name, ...usageStatusLines(provider.usage, provider.id, provider.subscriptionDate, view))
+  if (provider.usage.balance && view.balance) {
     const balance = document.createElement('div')
     balance.className = 'small text-body-secondary'
     balance.textContent = `Баланс: ${formatMoney(provider.usage.balance.amount)} $`
     section.append(balance)
   }
-  section.append(...(provider.usage.windows ?? []).map(sideMeter))
-  for (const message of limitsView.notes ? [provider.usage.balanceNote, provider.usage.notice].filter(Boolean) : []) {
+  section.append(...(provider.usage.windows ?? []).map((item) => sideMeter(item, view)))
+  for (const message of view.notes ? [provider.usage.balanceNote, provider.usage.notice].filter(Boolean) : []) {
     const note = document.createElement('div')
     note.className = 'small text-body-secondary'
     note.textContent = message
@@ -762,7 +816,7 @@ function providerLimitsSpoiler(provider) {
   if (provider.id === 'qwen-code') {
     blocks.push(`<div class="vstack gap-1"><label class="small" for="qwen-code-chat-token">Сессия chat.qwen.ai для лимитов</label><input id="qwen-code-chat-token" class="form-control form-control-sm" type="password" autocomplete="off" placeholder="localStorage.token"><input id="qwen-code-chat-device" class="form-control form-control-sm" type="text" autocomplete="off" placeholder="localStorage.qwen_chat_device_id (необязательно)"><div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-qwen-chat-session>Подтянуть лимиты</button><button type="button" class="btn btn-outline-secondary btn-sm" data-clear-qwen-chat-session>Очистить сессию</button></div><div class="small text-body-secondary">Токен живёт ~15 минут. Скопируйте из DevTools → Application → Local Storage на chat.qwen.ai.</div></div>`)
   }
-  let html = limitsViewSpoiler()
+  let html = limitsViewSpoiler(provider.id)
   if (blocks.length) {
     const title = provider.id === 'qwen-code' ? 'Настройки лимитов и подписки' : 'Дата подписки'
     html += `<details class="provider-limits-spoiler"><summary class="small text-body-secondary">${escape(title)}</summary><div class="vstack gap-3 mt-2">${blocks.join('')}</div></details>`
@@ -770,17 +824,17 @@ function providerLimitsSpoiler(provider) {
   return html
 }
 
-function usageStatusLines(usage, providerId, subscriptionDate) {
+function usageStatusLines(usage, providerId, subscriptionDate, view = limitsViewFor(providerId)) {
   const lines = []
   if (manualSubscriptionProviders.has(providerId)) {
     const planName = Object.hasOwn(codexPlanNames, usage.plan) ? codexPlanNames[usage.plan] : usage.plan
-    if (planName && limitsView.plan) {
+    if (planName && view.plan) {
       const plan = document.createElement('div')
       plan.className = 'small text-body-secondary mb-0'
       plan.textContent = `Тариф: ${planName}`
       lines.push(plan)
     }
-    if (subscriptionDate && limitsView.subscription) {
+    if (subscriptionDate && view.subscription) {
       const date = document.createElement('div')
       date.className = 'small text-body-secondary mb-0'
       date.dataset.manualSubscriptionDate = subscriptionDate
@@ -788,7 +842,7 @@ function usageStatusLines(usage, providerId, subscriptionDate) {
       lines.push(date)
     }
   }
-  if (usage.subscription && limitsView.subscription) {
+  if (usage.subscription && view.subscription) {
     const { status, expiresAt, periodEndsAt } = usage.subscription
     const at = Number(expiresAt ?? periodEndsAt ?? '')
     const hasDate = Number.isFinite(at) && at > 0
@@ -856,12 +910,12 @@ function paintSubscription(node) {
   node.classList.toggle('text-body-secondary', Boolean(text) && !expired && status !== 'expiring')
 }
 
-function sideMeter(item) {
+function sideMeter(item, view) {
   const remaining = Math.max(0, Math.min(100, 100 - item.usedPercent))
   const rounded = Math.round(remaining)
   const meter = document.createElement('div')
   meter.className = 'side-meter'
-  const amount = limitsView.amount ? usageAmount(item) : ''
+  const amount = view.amount ? usageAmount(item) : ''
   const caption = document.createElement('span')
   if (item.unit === '$' && amount) {
     caption.className = 'side-meter-money'
@@ -869,12 +923,12 @@ function sideMeter(item) {
   } else caption.textContent = amount || sideWindowLabel(item)
   const reset = document.createElement('span')
   reset.className = 'side-reset'
-  if (item.resetsAt && limitsView.reset) {
+  if (item.resetsAt && view.reset) {
     reset.dataset.reset = String(item.resetsAt)
     reset.textContent = resetShort(item.resetsAt)
   }
   const value = document.createElement('strong')
-  value.textContent = limitsView.percent ? `${rounded}%` : ''
+  value.textContent = view.percent ? `${rounded}%` : ''
   const bar = document.createElement('div')
   bar.className = 'progress'
   bar.setAttribute('role', 'progressbar')
@@ -963,19 +1017,20 @@ async function fillUsage(card, provider, usageRequest) {
   const usage = info?.usage ?? { windows: [], error: info?.error || payload.error || 'Нет данных о квоте' }
   const target = card.querySelector('[data-usage]')
   if (!target) return
+  const view = limitsViewFor(provider.id)
   const notes = []
-  if (usage.balance && limitsView.balance) notes.push(`Баланс счёта: ${formatMoney(usage.balance.amount)} $`)
-  if (limitsView.notes) {
+  if (usage.balance && view.balance) notes.push(`Баланс счёта: ${formatMoney(usage.balance.amount)} $`)
+  if (view.notes) {
     if (usage.balanceNote) notes.push(usage.balanceNote)
     if (usage.notice) notes.push(usage.notice)
   }
   if (usage.windows?.length || notes.length) {
     target.innerHTML = notes.map((note) => `<p class="text-body-secondary small mb-0">${escape(note)}</p>`).join('') + (usage.windows ?? []).map((item) => {
       const remaining = Math.max(0, Math.min(100, 100 - item.usedPercent))
-      const amount = limitsView.amount ? usageAmount(item) : ''
+      const amount = view.amount ? usageAmount(item) : ''
       const label = amount ? `${windowLabel(item)} · ${amount}` : windowLabel(item)
-      const percentText = limitsView.percent ? `${Math.round(remaining)}% осталось` : ''
-      const resetPart = limitsView.reset ? resetText(item) : ''
+      const percentText = view.percent ? `${Math.round(remaining)}% осталось` : ''
+      const resetPart = view.reset ? resetText(item) : ''
       const summary = percentText + (percentText ? resetPart : resetPart.replace(/^ · /, ''))
       return `<div><div class="d-flex justify-content-between gap-2 small mb-1"><span class="text-body-secondary">${escape(label)}</span><strong${item.resetsAt ? ` title="${escape(resetAbsolute(item.resetsAt))}"` : ''}>${summary}</strong></div><div class="progress" role="progressbar" aria-valuenow="${Math.round(remaining)}" aria-valuemin="0" aria-valuemax="100" style="height:8px"><div class="progress-bar ${usageBar(item.usedPercent)}" style="width:${remaining}%"></div></div></div>`
     }).join('')
@@ -984,7 +1039,7 @@ async function fillUsage(card, provider, usageRequest) {
   } else {
     target.innerHTML = `<p class="text-body-secondary mb-0">${escape(usage.error || 'Нет данных о квоте')}</p>`
   }
-  target.prepend(...usageStatusLines(usage, provider.id, info?.subscriptionDate ?? provider.subscriptionDate))
+  target.prepend(...usageStatusLines(usage, provider.id, info?.subscriptionDate ?? provider.subscriptionDate, view))
 }
 
 async function api(path, options = {}) {
