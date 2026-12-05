@@ -349,6 +349,7 @@ function renderProvider(provider, opened) {
       await load()
     }
   })
+  bindLimitsView(card)
   return card
 }
 
@@ -597,6 +598,51 @@ async function fillModels(card, provider, refresh = false) {
   }
 }
 
+const limitsViewKeys = ['plan', 'subscription', 'amount', 'percent', 'reset', 'balance', 'notes']
+const limitsViewLabels = {
+  plan: 'Тариф подписки',
+  subscription: 'Срок подписки и даты продления',
+  amount: 'Остаток в числах (токены, $)',
+  percent: 'Процент остатка',
+  reset: 'Время до сброса лимита',
+  balance: 'Баланс счёта',
+  notes: 'Примечания: откуда взят остаток, ошибки',
+}
+const defaultLimitsView = Object.fromEntries(limitsViewKeys.map((key) => [key, true]))
+let limitsView = { ...defaultLimitsView }
+try {
+  const saved = JSON.parse(localStorage.getItem('limits-view') || '{}')
+  for (const key of limitsViewKeys) if (typeof saved?.[key] === 'boolean') limitsView[key] = saved[key]
+} catch { /* повреждённые настройки — показываем всё */ }
+
+function limitsViewSpoiler() {
+  const switches = limitsViewKeys.map((key) => `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-limits-view="${key}" ${limitsView[key] ? 'checked' : ''}><span class="form-check-label small">${escape(limitsViewLabels[key])}</span></label>`).join('')
+  return `<details class="provider-limits-spoiler"><summary class="small text-body-secondary">Отображение лимитов</summary><div class="vstack gap-2 mt-2">${switches}<div class="small text-body-secondary">Что показывать в блоке «Лимиты» и в карточках провайдеров. Настройка хранится в этом браузере и действует для всех провайдеров.</div></div></details>`
+}
+
+function bindLimitsView(card) {
+  card.querySelectorAll('[data-limits-view]').forEach((input) => {
+    input.onchange = () => {
+      limitsView[input.dataset.limitsView] = input.checked
+      localStorage.setItem('limits-view', JSON.stringify(limitsView))
+      syncLimitsViewInputs()
+      rerenderLimits()
+    }
+  })
+}
+
+function syncLimitsViewInputs() {
+  document.querySelectorAll('[data-limits-view]').forEach((input) => { input.checked = limitsView[input.dataset.limitsView] !== false })
+}
+
+let lastUsagePayload = null
+function rerenderLimits() {
+  if (!lastUsagePayload) return
+  limitsSignature = ''
+  renderSideLimits(Promise.resolve(lastUsagePayload)).catch(() => undefined)
+  for (const card of providers.children) fillUsage(card, { id: card.dataset.id }, Promise.resolve(lastUsagePayload)).catch(() => undefined)
+}
+
 const sideLimits = document.querySelector('#side-limits')
 const sideLimitRows = document.querySelector('#side-limit-rows')
 const sideLimitsRefresh = document.querySelector('#side-limits-refresh')
@@ -652,6 +698,7 @@ sideLimitsRefresh.onclick = () => refreshLimits({ force: true })
 
 async function renderSideLimits(usageRequest) {
   const payload = await usageRequest
+  lastUsagePayload = payload
   limitsFetchedAt = Number(payload.fetchedAt) || 0
   if (limitsFetchedAt) paintLimitsUpdated()
   else {
@@ -659,8 +706,8 @@ async function renderSideLimits(usageRequest) {
     sideLimitsUpdated.removeAttribute('title')
   }
   scheduleLimitsRefresh()
-  const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => manualSubscriptionProviders.has(id) || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription || usage.paymentBlocked)
-  const signature = JSON.stringify(rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, manualSubscriptionProviders.has(id) ? usage.plan : undefined, subscriptionDate]))
+  const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => usage.paymentBlocked || manualSubscriptionProviders.has(id) || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription)
+  const signature = JSON.stringify([limitsView, rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, manualSubscriptionProviders.has(id) ? usage.plan : undefined, subscriptionDate])])
   sideLimits.hidden = false
   sideLimitRows.hidden = !rows.length
   if (!rows.length) {
@@ -684,14 +731,14 @@ function sideLimit(provider) {
   label.className = 'model-with-provider'
   name.append(label)
   section.append(name, ...usageStatusLines(provider.usage, provider.id, provider.subscriptionDate))
-  if (provider.usage.balance) {
+  if (provider.usage.balance && limitsView.balance) {
     const balance = document.createElement('div')
     balance.className = 'small text-body-secondary'
     balance.textContent = `Баланс: ${formatMoney(provider.usage.balance.amount)} $`
     section.append(balance)
   }
   section.append(...(provider.usage.windows ?? []).map(sideMeter))
-  for (const message of [provider.usage.balanceNote, provider.usage.notice].filter(Boolean)) {
+  for (const message of limitsView.notes ? [provider.usage.balanceNote, provider.usage.notice].filter(Boolean) : []) {
     const note = document.createElement('div')
     note.className = 'small text-body-secondary'
     note.textContent = message
@@ -715,22 +762,25 @@ function providerLimitsSpoiler(provider) {
   if (provider.id === 'qwen-code') {
     blocks.push(`<div class="vstack gap-1"><label class="small" for="qwen-code-chat-token">Сессия chat.qwen.ai для лимитов</label><input id="qwen-code-chat-token" class="form-control form-control-sm" type="password" autocomplete="off" placeholder="localStorage.token"><input id="qwen-code-chat-device" class="form-control form-control-sm" type="text" autocomplete="off" placeholder="localStorage.qwen_chat_device_id (необязательно)"><div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-qwen-chat-session>Подтянуть лимиты</button><button type="button" class="btn btn-outline-secondary btn-sm" data-clear-qwen-chat-session>Очистить сессию</button></div><div class="small text-body-secondary">Токен живёт ~15 минут. Скопируйте из DevTools → Application → Local Storage на chat.qwen.ai.</div></div>`)
   }
-  if (!blocks.length) return ''
-  const title = provider.id === 'qwen-code' ? 'Настройки лимитов и подписки' : 'Дата подписки'
-  return `<details class="provider-limits-spoiler"><summary class="small text-body-secondary">${escape(title)}</summary><div class="vstack gap-3 mt-2">${blocks.join('')}</div></details>`
+  let html = limitsViewSpoiler()
+  if (blocks.length) {
+    const title = provider.id === 'qwen-code' ? 'Настройки лимитов и подписки' : 'Дата подписки'
+    html += `<details class="provider-limits-spoiler"><summary class="small text-body-secondary">${escape(title)}</summary><div class="vstack gap-3 mt-2">${blocks.join('')}</div></details>`
+  }
+  return html
 }
 
 function usageStatusLines(usage, providerId, subscriptionDate) {
   const lines = []
   if (manualSubscriptionProviders.has(providerId)) {
     const planName = Object.hasOwn(codexPlanNames, usage.plan) ? codexPlanNames[usage.plan] : usage.plan
-    if (planName) {
+    if (planName && limitsView.plan) {
       const plan = document.createElement('div')
       plan.className = 'small text-body-secondary mb-0'
       plan.textContent = `Тариф: ${planName}`
       lines.push(plan)
     }
-    if (subscriptionDate) {
+    if (subscriptionDate && limitsView.subscription) {
       const date = document.createElement('div')
       date.className = 'small text-body-secondary mb-0'
       date.dataset.manualSubscriptionDate = subscriptionDate
@@ -738,7 +788,7 @@ function usageStatusLines(usage, providerId, subscriptionDate) {
       lines.push(date)
     }
   }
-  if (usage.subscription) {
+  if (usage.subscription && limitsView.subscription) {
     const { status, expiresAt, periodEndsAt } = usage.subscription
     const at = Number(expiresAt ?? periodEndsAt ?? '')
     const hasDate = Number.isFinite(at) && at > 0
@@ -811,19 +861,20 @@ function sideMeter(item) {
   const rounded = Math.round(remaining)
   const meter = document.createElement('div')
   meter.className = 'side-meter'
+  const amount = limitsView.amount ? usageAmount(item) : ''
   const caption = document.createElement('span')
-  if (item.unit === '$') {
+  if (item.unit === '$' && amount) {
     caption.className = 'side-meter-money'
-    caption.textContent = `${sideWindowLabel(item)} · ${usageAmount(item)}`
-  } else caption.textContent = usageAmount(item) || sideWindowLabel(item)
+    caption.textContent = `${sideWindowLabel(item)} · ${amount}`
+  } else caption.textContent = amount || sideWindowLabel(item)
   const reset = document.createElement('span')
   reset.className = 'side-reset'
-  if (item.resetsAt) {
+  if (item.resetsAt && limitsView.reset) {
     reset.dataset.reset = String(item.resetsAt)
     reset.textContent = resetShort(item.resetsAt)
   }
   const value = document.createElement('strong')
-  value.textContent = `${rounded}%`
+  value.textContent = limitsView.percent ? `${rounded}%` : ''
   const bar = document.createElement('div')
   bar.className = 'progress'
   bar.setAttribute('role', 'progressbar')
@@ -834,8 +885,7 @@ function sideMeter(item) {
   fill.className = `progress-bar ${usageBar(item.usedPercent)}`
   fill.style.width = `${remaining}%`
   bar.append(fill)
-  const amount = usageAmount(item)
-  meter.title = [`${rounded}% осталось`, amount, item.resetsAt ? resetAbsolute(item.resetsAt) : ''].filter(Boolean).join('. ')
+  meter.title = [`${rounded}% осталось`, usageAmount(item), item.resetsAt ? resetAbsolute(item.resetsAt) : ''].filter(Boolean).join('. ')
   meter.append(caption, reset, value, bar)
   return meter
 }
@@ -914,15 +964,20 @@ async function fillUsage(card, provider, usageRequest) {
   const target = card.querySelector('[data-usage]')
   if (!target) return
   const notes = []
-  if (usage.balance) notes.push(`Баланс счёта: ${formatMoney(usage.balance.amount)} $`)
-  if (usage.balanceNote) notes.push(usage.balanceNote)
-  if (usage.notice) notes.push(usage.notice)
+  if (usage.balance && limitsView.balance) notes.push(`Баланс счёта: ${formatMoney(usage.balance.amount)} $`)
+  if (limitsView.notes) {
+    if (usage.balanceNote) notes.push(usage.balanceNote)
+    if (usage.notice) notes.push(usage.notice)
+  }
   if (usage.windows?.length || notes.length) {
     target.innerHTML = notes.map((note) => `<p class="text-body-secondary small mb-0">${escape(note)}</p>`).join('') + (usage.windows ?? []).map((item) => {
       const remaining = Math.max(0, Math.min(100, 100 - item.usedPercent))
-      const amount = usageAmount(item)
+      const amount = limitsView.amount ? usageAmount(item) : ''
       const label = amount ? `${windowLabel(item)} · ${amount}` : windowLabel(item)
-      return `<div><div class="d-flex justify-content-between gap-2 small mb-1"><span class="text-body-secondary">${escape(label)}</span><strong${item.resetsAt ? ` title="${escape(resetAbsolute(item.resetsAt))}"` : ''}>${Math.round(remaining)}% осталось${resetText(item)}</strong></div><div class="progress" role="progressbar" aria-valuenow="${Math.round(remaining)}" aria-valuemin="0" aria-valuemax="100" style="height:8px"><div class="progress-bar ${usageBar(item.usedPercent)}" style="width:${remaining}%"></div></div></div>`
+      const percentText = limitsView.percent ? `${Math.round(remaining)}% осталось` : ''
+      const resetPart = limitsView.reset ? resetText(item) : ''
+      const summary = percentText + (percentText ? resetPart : resetPart.replace(/^ · /, ''))
+      return `<div><div class="d-flex justify-content-between gap-2 small mb-1"><span class="text-body-secondary">${escape(label)}</span><strong${item.resetsAt ? ` title="${escape(resetAbsolute(item.resetsAt))}"` : ''}>${summary}</strong></div><div class="progress" role="progressbar" aria-valuenow="${Math.round(remaining)}" aria-valuemin="0" aria-valuemax="100" style="height:8px"><div class="progress-bar ${usageBar(item.usedPercent)}" style="width:${remaining}%"></div></div></div>`
     }).join('')
   } else if (usage.subscription || usage.paymentBlocked) {
     target.replaceChildren()
