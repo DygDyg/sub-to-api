@@ -31,9 +31,11 @@ function normalizeMessage(message) {
     : Array.isArray(message.content)
       ? message.content.filter((part) => part?.type === 'text').map((part) => part.text).join('\n')
       : ''
+  const images = Array.isArray(message.content) ? message.content.flatMap(imagePart) : []
   return {
     role: message.role,
     content,
+    ...(images.length ? { images } : {}),
     name: message.name,
     toolCallId: message.tool_call_id,
     toolCalls: Array.isArray(message.tool_calls)
@@ -62,6 +64,15 @@ function reasoningReplay(items) {
     byCall[String(item.call_id)] = [...(byCall[String(item.call_id)] ?? []), replay]
   }
   return Object.keys(byCall).length ? byCall : undefined
+}
+
+function imagePart(part) {
+  if (part?.type !== 'image_url' && part?.type !== 'image') return []
+  const raw = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url ?? part.url
+  if (typeof raw !== 'string' || !raw.trim()) return []
+  const url = raw.trim()
+  const mime = /^data:([^;,]+)/i.exec(url)?.[1]
+  return [{ url, ...(mime ? { mimeType: mime } : {}) }]
 }
 
 function normalizeTool(tool) {

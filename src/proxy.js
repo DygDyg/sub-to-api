@@ -55,7 +55,7 @@ export function dispatcherFor(value) {
   const cached = dispatchers.get(proxy.url)
   if (cached) return cached
   const dispatcher = proxy.socks
-    ? new Agent({ connect: socksConnector(proxy) })
+    ? new Agent({ connect: socksConnector(proxy), allowH2: true })
     : new ProxyAgent({ uri: proxy.url })
   dispatchers.set(proxy.url, dispatcher)
   return dispatcher
@@ -81,7 +81,7 @@ function socksConnector(proxy) {
       }))
       .then(({ socket }) => {
         if (!secure) return done(null, socket)
-        const secured = tls.connect({ socket, servername: options.servername || (isIP(target) ? undefined : target), ALPNProtocols: ['http/1.1'] })
+        const secured = tls.connect({ socket, servername: options.servername || (isIP(target) ? undefined : target), ALPNProtocols: ['h2', 'http/1.1'] })
         secured.once('secureConnect', () => done(null, secured))
         secured.once('error', (error) => { secured.destroy(); done(error, null) })
       })

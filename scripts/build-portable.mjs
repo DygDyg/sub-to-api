@@ -52,6 +52,7 @@ const config = {
     'providers/copilot.png': 'web/providers/copilot.png',
     'providers/grok.png': 'web/providers/grok.png',
     'providers/grokbot.png': 'web/providers/grokbot.png',
+    'providers/cursor.png': 'web/providers/cursor.png',
     'bootstrap.min.css': 'web/bootstrap.min.css',
   },
 }

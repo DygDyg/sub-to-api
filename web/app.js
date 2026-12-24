@@ -243,6 +243,7 @@ function renderProvider(provider, opened) {
       <div data-usage class="vstack gap-3"><p class="text-body-secondary mb-0">Квота загружается…</p></div>
       ${providerLimitsSpoiler(provider)}
       ${provider.id === 'grokbot' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели Cursor <span class="text-body-secondary">для теста, это не список Grok Bot</span></span></label>` : ''}
+      ${provider.id === 'cursor' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели <span class="text-body-secondary">включая варианты усилия</span></span></label>` : ''}
       <div data-models><p class="text-body-secondary mb-0">Модели загружаются…</p></div>
       <p class="error small mb-0" data-status></p>
       ${provider.custom ? '<div class="d-flex gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-custom-edit>Изменить</button><button type="button" class="btn btn-outline-danger btn-sm" data-custom-remove>Удалить</button></div>' : ''}
@@ -464,8 +465,8 @@ function providerId(value) {
 function providerMark(provider, label = provider) {
   const id = providerId(provider)
   const custom = customProviderList.find((item) => item.id === id)
-  const glyph = { codex: 'O', claude: 'A', grok: 'X', grokbot: 'B', copilot: 'C', antigravity: 'G', 'qwen-code': 'Q' }[id] ?? 'API'
-  const builtInLogo = ['codex', 'claude', 'grok', 'grokbot', 'copilot', 'antigravity'].includes(id) ? `/providers/${id}.png` : ''
+  const glyph = { codex: 'O', claude: 'A', grok: 'X', grokbot: 'B', cursor: 'G', copilot: 'C', antigravity: 'G', 'qwen-code': 'Q' }[id] ?? 'API'
+  const builtInLogo = ['codex', 'claude', 'grok', 'grokbot', 'cursor', 'copilot', 'antigravity'].includes(id) ? `/providers/${id}.png` : ''
   let favicon = builtInLogo ? `<img src="${builtInLogo}" alt="" aria-hidden="true">` : ''
   if (!favicon && custom?.baseUrl) favicon = `<img src="/api/providers/${encodeURIComponent(id)}/favicon" alt="" aria-hidden="true">`
   const title = custom?.label || label || provider || 'Провайдер'

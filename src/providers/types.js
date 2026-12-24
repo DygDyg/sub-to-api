@@ -1,12 +1,13 @@
-/** @typedef {'codex' | 'claude' | 'grok' | 'grokbot' | 'copilot' | 'antigravity' | 'qwen-code'} ProviderId */
+/** @typedef {'codex' | 'claude' | 'grok' | 'grokbot' | 'cursor' | 'copilot' | 'antigravity' | 'qwen-code'} ProviderId */
 
-export const PROVIDER_IDS = ['codex', 'claude', 'grok', 'grokbot', 'copilot', 'antigravity', 'qwen-code']
+export const PROVIDER_IDS = ['codex', 'claude', 'grok', 'grokbot', 'cursor', 'copilot', 'antigravity', 'qwen-code']
 
 export const PROVIDER_LABELS = {
   codex: 'ChatGPT / Codex',
   claude: 'Claude',
   grok: 'Grok',
   grokbot: 'Grok Bot',
+  cursor: 'Cursor',
   copilot: 'GitHub Copilot',
   antigravity: 'Google Antigravity',
   'qwen-code': 'Qwen Code',
@@ -53,6 +54,7 @@ export const PROVIDER_LABELS = {
  * @typedef {Object} CanonicalMessage
  * @property {'system' | 'user' | 'assistant' | 'tool'} role
  * @property {string} [content]
+ * @property {{url: string, mimeType?: string}[]} [images]
  * @property {string} [name]
  * @property {string} [toolCallId]
  * @property {{id: string, name: string, arguments: string}[]} [toolCalls]

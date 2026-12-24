@@ -36,6 +36,7 @@
     .side-limit[data-id="claude"] { --dot: #d97757; }
     .side-limit[data-id="grok"] { --dot: var(--bs-body-color); }
     .side-limit[data-id="grokbot"] { --dot: #111; }
+    .side-limit[data-id="cursor"] { --dot: #111; }
     .side-limit[data-id="copilot"] { --dot: #1f6feb; }
     .side-limit[data-id="antigravity"] { --dot: #4285f4; }
     .side-limit-name { display: flex; align-items: center; gap: .4rem; min-width: 0; font-size: .8rem; font-weight: 600; }
@@ -70,6 +71,7 @@
     .provider[data-id="claude"] { --dot: #d97757; }
     .provider[data-id="grok"] { --dot: var(--bs-body-color); }
     .provider[data-id="grokbot"] { --dot: #111; }
+    .provider[data-id="cursor"] { --dot: #111; }
     .provider[data-id="copilot"] { --dot: #1f6feb; }
     .provider[data-id="antigravity"] { --dot: #4285f4; }
     .provider.provider-disabled > summary h3, .provider.provider-disabled > .card-body { opacity: .55; }
@@ -80,6 +82,7 @@
     .provider-mark.claude { --provider-mark: #d97757; }
     .provider-mark.grok { --provider-mark: #333; }
     .provider-mark.grokbot { --provider-mark: #111; }
+    .provider-mark.cursor { --provider-mark: #111; }
     .provider-mark.copilot { --provider-mark: #1f6feb; }
     .provider-mark.qwen-code { --provider-mark: #615ced; }
     .provider-mark.antigravity { --provider-mark: #4285f4; }
@@ -775,7 +778,7 @@
                     <a id="link-chat" class="form-control font-monospace" href="/v1/chat/completions">/v1/chat/completions</a>
                     <button type="button" class="btn btn-outline-secondary btn-icon" data-copy-target="link-chat" title="Копировать" aria-label="Копировать"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5h10"/></svg></button>
                   </div>
-                  <p class="text-body-secondary small mt-3 mb-0">JSON-ответ или поток SSE при <code>"stream": true</code>. Поддерживаются <code>messages</code>, лимиты токенов, <code>reasoning_effort</code> и function tools.</p>
+                  <p class="text-body-secondary small mt-3 mb-0">JSON-ответ или поток SSE при <code>"stream": true</code>. Поддерживаются <code>messages</code>, лимиты токенов, <code>reasoning_effort</code>, картинки в <code>image_url</code> и function tools.</p>
                 </div>
               </article>
             </div>

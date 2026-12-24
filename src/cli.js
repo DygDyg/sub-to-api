@@ -15,6 +15,7 @@ import { CodexProvider } from './providers/codex.js'
 import { ClaudeProvider } from './providers/claude.js'
 import { GrokProvider } from './providers/grok.js'
 import { GrokBotProvider } from './providers/grokbot.js'
+import { CursorProvider } from './providers/cursor.js'
 import { CopilotProvider } from './providers/copilot.js'
 import { AntigravityProvider } from './providers/antigravity.js'
 import { QwenCodeProvider } from './providers/qwen-code.js'
@@ -45,6 +46,7 @@ async function main() {
     new ClaudeProvider(store),
     new GrokProvider(store),
     new GrokBotProvider(store),
+    new CursorProvider(store),
     new CopilotProvider(store),
     new AntigravityProvider(store),
     new QwenCodeProvider(store),

@@ -140,7 +140,7 @@ export class GatewayService {
     const adapter = this.registry.get(providerId)
     const request = probeRequest(providerId, input)
     const session = typeof adapter.session === 'function' ? await adapter.session() : undefined
-    const headers = { ...authHeadersFor(providerId, session), ...request.headers }
+    const headers = { ...(await authHeadersFor(providerId, session, request)), ...request.headers }
     return runProbe(adapter.fetch, { ...request, headers }, signal)
   }
 
@@ -175,7 +175,7 @@ export class GatewayService {
         ...(adapter.custom ? { custom: true, protocol: adapter.protocol } : {}),
         enabled: providerEnabled(state.settings, adapter.id),
         clientId: adapter.id === 'antigravity' ? state.settings.antigravityClientId : undefined,
-        ...(adapter.id === 'grokbot' ? { showAllModels: Boolean(state.settings.providerOptions?.grokbot?.showAllModels) } : {}),
+        ...(adapter.id === 'grokbot' || adapter.id === 'cursor' ? { showAllModels: Boolean(state.settings.providerOptions?.[adapter.id]?.showAllModels) } : {}),
         ...(hasManualSubscriptionDate(adapter.id) ? { subscriptionDate: manualSubscriptionDate(state, adapter.id) } : {}),
         accounts,
       })
@@ -277,13 +277,13 @@ export class GatewayService {
       })
       return { id: providerId, subscriptionDate }
     }
-    if (adapter.id !== 'grokbot' || typeof options?.showAllModels !== 'boolean') {
+    if ((adapter.id !== 'grokbot' && adapter.id !== 'cursor') || typeof options?.showAllModels !== 'boolean') {
       throw Object.assign(new Error('Неизвестная настройка провайдера'), { status: 400 })
     }
     await this.store.update((state) => {
       state.settings.providerOptions ??= {}
-      state.settings.providerOptions.grokbot = { ...state.settings.providerOptions.grokbot, showAllModels: options.showAllModels }
-      if (!options.showAllModels) delete state.settings.enabledModels?.grokbot
+      state.settings.providerOptions[adapter.id] = { ...state.settings.providerOptions[adapter.id], showAllModels: options.showAllModels }
+      if (!options.showAllModels) delete state.settings.enabledModels?.[adapter.id]
     })
     this.modelCache.delete(`${providerId}:chat`)
     return { id: providerId, showAllModels: options.showAllModels }
@@ -494,6 +494,7 @@ export class GatewayService {
           name: model.name,
           description: model.description || undefined,
           context_window: model.contextWindow,
+          ...(model.supportsImages !== undefined ? { supports_images: model.supportsImages } : {}),
         })
       }
     }

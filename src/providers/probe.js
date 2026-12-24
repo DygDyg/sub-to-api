@@ -5,6 +5,7 @@ import { codexAuthHeaders } from './codex.js'
 import { copilotAuthHeaders } from './copilot.js'
 import { grokAuthHeaders } from './grok.js'
 import { grokbotAuthHeaders } from './grokbot.js'
+import { cursorAuthHeaders } from './cursor.js'
 
 const METHODS = new Set(['GET', 'POST'])
 const LIMITS = { timeoutMs: 20_000, responseBytes: 2 * 1024 * 1024, bodyBytes: 64 * 1024 }
@@ -13,6 +14,7 @@ const HOSTS = {
   claude: ['api.anthropic.com'],
   grok: ['api.x.ai', 'cli-chat-proxy.grok.com'],
   grokbot: ['api2.cursor.sh'],
+  cursor: ['api2.cursor.sh'],
   copilot: ['api.githubcopilot.com'],
   antigravity: ['cloudcode-pa.googleapis.com'],
 }
@@ -21,6 +23,7 @@ const AUTH = {
   claude: claudeAuthHeaders,
   grok: grokAuthHeaders,
   grokbot: grokbotAuthHeaders,
+  cursor: (session, request) => cursorAuthHeaders(session, { url: request?.url, method: request?.method || 'POST' }),
   copilot: copilotAuthHeaders,
   antigravity: antigravityAuthHeaders,
 }
@@ -77,8 +80,10 @@ export async function runProbe(fetchImpl, request, signal) {
   }
 }
 
-export function authHeadersFor(providerId, session) {
-  return AUTH[providerId]?.(session) ?? (session?.accessToken ? { authorization: `Bearer ${session.accessToken}`, accept: 'application/json' } : { accept: 'application/json' })
+export async function authHeadersFor(providerId, session, request) {
+  const headers = AUTH[providerId]?.(session, request)
+  if (headers) return await headers
+  return session?.accessToken ? { authorization: `Bearer ${session.accessToken}`, accept: 'application/json' } : { accept: 'application/json' }
 }
 
 function parseTarget(value) {
