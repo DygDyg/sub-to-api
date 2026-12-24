@@ -302,15 +302,16 @@ async function handleOpenAI(service, store, url, request, response, onUnauthoriz
     response.setHeader('www-authenticate', 'Bearer')
     return send(response, 401, { error: { message: 'Invalid API key', type: 'authentication_error' } })
   }
-  if (request.method === 'GET' && url.pathname === '/v1/model-tiers') return send(response, 200, await service.modelTiers(request.signal))
-  if (request.method === 'GET' && url.pathname === '/v1/models') return send(response, 200, await service.models(request.signal, url.searchParams.get('capability')))
-  if (request.method === 'POST' && url.pathname === '/v1/images/generations') return send(response, 200, await service.generateImage(await readJson(request), request.signal))
-  if (request.method === 'POST' && url.pathname === '/v1/videos') return send(response, 202, await service.startVideo(await readJson(request), request.signal))
+  if (request.method === 'GET' && url.pathname === '/v1/model-tiers') return send(response, 200, await service.modelTiers(request.signal, auth.models))
+  if (request.method === 'GET' && url.pathname === '/v1/models') return send(response, 200, await service.models(request.signal, url.searchParams.get('capability'), auth.models))
+  if (request.method === 'POST' && url.pathname === '/v1/images/generations') return send(response, 200, await service.generateImage(await readJson(request), request.signal, auth.models))
+  if (request.method === 'POST' && url.pathname === '/v1/videos') return send(response, 202, await service.startVideo(await readJson(request), request.signal, auth.models))
   const video = /^\/v1\/videos\/([^/]+)$/.exec(url.pathname)
   if (request.method === 'GET' && video) return send(response, 200, await service.videoStatus(decodeURIComponent(video[1]), request.signal))
   if (request.method === 'POST' && url.pathname === '/v1/chat/completions') {
     const canonical = chatCompletionToCanonical(await readJson(request), request.headers)
     if (auth.label) canonical.keyLabel = auth.label
+    if (Array.isArray(auth.models)) canonical.allowedModels = auth.models
     const events = service.stream(canonical)
     if (canonical.stream) return writeChatStream(response, canonical.model, events)
     return send(response, 200, await collectChatCompletion(canonical.model, events))
@@ -422,8 +423,9 @@ function isAdminPath(pathname) {
 function authorizeApi(request, settings) {
   const presented = presentedApiKey(request)
   const match = presented ? apiKeysOf(settings).find((item) => keyMatches(item.key, presented)) : undefined
-  if (!apiKeyRequired(request.socket.remoteAddress, apiKeyScopeOf(settings))) return { ok: true, label: match?.label ?? '' }
-  return match ? { ok: true, label: match.label } : { ok: false, label: '' }
+  const access = match ? { ok: true, label: match.label, ...(Array.isArray(match.models) ? { models: match.models } : {}) } : { ok: true, label: '' }
+  if (!apiKeyRequired(request.socket.remoteAddress, apiKeyScopeOf(settings))) return access
+  return match ? access : { ok: false, label: '' }
 }
 
 function presentedApiKey(request) {
@@ -488,9 +490,24 @@ function normalizeApiKeys(input) {
     if (key.length > 200) throw Object.assign(new Error('Ключ не длиннее 200 символов'), { status: 400 })
     if (keys.some((entry) => entry.key === key)) throw Object.assign(new Error('Ключи не должны повторяться'), { status: 400 })
     const id = /^[A-Za-z0-9_-]{1,40}$/.test(String(item?.id ?? '')) ? String(item.id) : randomUUID()
-    keys.push({ id, label, key })
+    const models = normalizeKeyModels(item?.models)
+    keys.push({ id, label, key, ...(models ? { models } : {}) })
   }
   return keys
+}
+
+function normalizeKeyModels(value) {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw Object.assign(new Error('Список моделей ключа должен быть массивом'), { status: 400 })
+  if (value.length > 400) throw Object.assign(new Error('У ключа не больше 400 моделей'), { status: 400 })
+  const models = []
+  for (const item of value) {
+    const id = String(item ?? '').trim()
+    if (!id) continue
+    if (!id.includes('/') || id.length > 200) throw Object.assign(new Error('Модель ключа должна выглядеть как provider/model'), { status: 400 })
+    if (!models.includes(id)) models.push(id)
+  }
+  return models
 }
 
 async function serveProviderFavicon(service, id, response) {

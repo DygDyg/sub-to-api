@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { apiKeyScopeOf, apiKeysOf, normalizeSettingsKeyScope, settingsExposureOf } from '../network.js'
+import { apiKeyScopeOf, apiKeysOf, filterByKeyModels, keyAllowsModel, normalizeSettingsKeyScope, settingsExposureOf } from '../network.js'
+import { buildStats, recordUsage, usageByKey } from '../stats.js'
 import { chooseMember, estimateTokens, fitsContext, normalizePool, remainingPercent } from '../pools.js'
 import { CLASSIFIER_PROMPT, TIERS, TIERS_GUIDE, TIER_INFO, classifyHeuristic, complexityOf, enabledClassifiers, normalizeComplexity, lastUserText, normalizeTier, parseTier, tierOf, tierOrder } from '../complexity.js'
 import { priceEstimate, requestCost } from '../pricing.js'
-import { buildStats, recordUsage } from '../stats.js'
 import { LAST_REQUEST_PATH } from '../storage/store.js'
 import { writeFile } from 'node:fs/promises'
 import { applyBackup, backupFilename, buildBackup, parseBackup } from '../backup.js'
@@ -205,6 +205,7 @@ export class GatewayService {
       providers,
       activeRequests: this.active.size,
       requests: loggedRequests(state),
+      keyUsage: usageByKey(state.usageStats, apiKeysOf(state.settings)),
     }
   }
 
@@ -296,7 +297,7 @@ export class GatewayService {
   async stats(signal, key, refresh = false) {
     const state = await this.store.read()
     const usage = await this.usageAll(signal, refresh).catch(() => ({ providers: [] }))
-    return { ...buildStats(state.usageStats, usage.providers ?? [], { key }), updatedAt: Date.now() }
+    return { ...buildStats(state.usageStats, usage.providers ?? [], { key, keys: apiKeysOf(state.settings) }), updatedAt: Date.now() }
   }
 
   async #enabledAdapter(providerId) {
@@ -470,9 +471,9 @@ export class GatewayService {
     return { ok: true }
   }
 
-  /** @param {AbortSignal} [signal] @param {string} [capability] */
-  async models(signal, capability) {
-    if (capability === 'image' || capability === 'video') return this.#mediaModels(signal, capability)
+  /** @param {AbortSignal} [signal] @param {string} [capability] @param {string[]} [allowedModels] */
+  async models(signal, capability, allowedModels) {
+    if (capability === 'image' || capability === 'video') return this.#mediaModels(signal, capability, allowedModels)
     if (capability) throw Object.assign(new Error('capability должен быть image или video'), { status: 400 })
     const models = []
     const state = await this.store.read()
@@ -498,10 +499,10 @@ export class GatewayService {
         })
       }
     }
-    return { object: 'list', data: models }
+    return { object: 'list', data: filterByKeyModels(models, allowedModels) }
   }
 
-  async #mediaModels(signal, capability) {
+  async #mediaModels(signal, capability, allowedModels) {
     const models = []
     const settings = (await this.store.read()).settings
     for (const adapter of this.registry.list()) {
@@ -513,10 +514,10 @@ export class GatewayService {
         models.push({ id: `${adapter.id}/${model.id}`, object: 'model', owned_by: adapter.id, name: model.name, capability })
       }
     }
-    return { object: 'list', data: models }
+    return { object: 'list', data: filterByKeyModels(models, allowedModels) }
   }
 
-  async generateImage(body, signal) {
+  async generateImage(body, signal, allowedModels) {
     const prompt = String(body?.prompt ?? '').trim()
     if (!prompt) throw Object.assign(new Error('Нужен непустой prompt'), { status: 400 })
     const requested = String(body.model ?? '')
@@ -524,17 +525,19 @@ export class GatewayService {
     const provider = await this.#enabledAdapter(providerId)
     if (typeof provider.generateImage !== 'function') throw Object.assign(new Error('Провайдер не генерирует изображения'), { status: 400 })
     const model = requested.includes('/') ? requested.slice(requested.indexOf('/') + 1) : requested
+    assertKeyModel(allowedModels, mediaPublicId(requested, providerId))
     const payload = await provider.generateImage({ prompt, model, size: body.size, quality: body.quality }, signal)
     return { created: Math.floor(Date.now() / 1000), provider: providerId, data: payload.data ?? [] }
   }
 
-  async startVideo(body, signal) {
+  async startVideo(body, signal, allowedModels) {
     const prompt = String(body?.prompt ?? '').trim()
     if (!prompt) throw Object.assign(new Error('Нужен непустой prompt'), { status: 400 })
     if (body.duration !== undefined && (!Number.isInteger(body.duration) || body.duration < 1 || body.duration > 15)) {
       throw Object.assign(new Error('duration должен быть от 1 до 15 секунд'), { status: 400 })
     }
     const requested = String(body.model ?? '')
+    assertKeyModel(allowedModels, mediaPublicId(requested, 'grok'))
     const provider = await this.#enabledAdapter('grok')
     const payload = await provider.startVideo({
       prompt, model: requested.includes('/') ? requested.slice(requested.indexOf('/') + 1) : requested, duration: body.duration, aspectRatio: body.aspect_ratio, resolution: body.resolution, imageUrl: body.image_url,
@@ -547,8 +550,8 @@ export class GatewayService {
     return (await this.#enabledAdapter('grok')).videoStatus(id, signal)
   }
 
-  /** Чат-модели с уровнями сложности и инструкция для ИИ. @param {AbortSignal} [signal] */
-  async modelTiers(signal) {
+  /** Чат-модели с уровнями сложности и инструкция для ИИ. @param {AbortSignal} [signal] @param {string[]} [allowedModels] */
+  async modelTiers(signal, allowedModels) {
     const state = await this.store.read()
     const tiers = state.settings.modelTiers ?? {}
     const models = []
@@ -574,12 +577,14 @@ export class GatewayService {
         })
       }
     }
+    const visible = filterByKeyModels(models, allowedModels)
+    const visibleIds = new Set(visible.map((model) => model.id))
     return {
       instructions: TIERS_GUIDE,
       tiers: TIER_INFO,
-      assigned: Object.fromEntries(Object.entries(tiers).filter(([, value]) => normalizeTier(value))),
+      assigned: Object.fromEntries(Object.entries(tiers).filter(([id, value]) => normalizeTier(value) && (!Array.isArray(allowedModels) || visibleIds.has(id)))),
       complexity: { ...complexityOf(state.settings), classifiers: enabledClassifiers(state.settings) },
-      models,
+      models: visible,
     }
   }
 
@@ -646,6 +651,7 @@ export class GatewayService {
   }
 
   async #route(request) {
+    assertKeyModel(request.allowedModels, request.model)
     if (!request.model.startsWith('pool/')) {
       const route = this.registry.resolve(request.model)
       const settings = (await this.store.read()).settings
@@ -1003,6 +1009,17 @@ const USAGE_FRESH_MS = 5 * 60 * 1000
 const MODEL_FRESH_MS = USAGE_FRESH_MS
 const USAGE_ERROR_MS = 60 * 1000
 const USAGE_STALE_MS = 60 * 60 * 1000
+
+function assertKeyModel(allowedModels, id) {
+  if (keyAllowsModel(allowedModels, id)) return
+  throw Object.assign(new Error('Эта модель недоступна для ключа'), { status: 403, code: 'model_not_allowed' })
+}
+
+function mediaPublicId(requested, providerId) {
+  const value = String(requested || '').trim()
+  if (!value) return `${providerId}/`
+  return value.includes('/') ? value : `${providerId}/${value}`
+}
 
 function catalogRow(adapter, model, capability, enabled) {
   return {

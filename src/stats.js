@@ -43,7 +43,7 @@ export function recordUsage(stats, event, now = Date.now()) {
   return next
 }
 
-export function buildStats(stats = emptyUsageStats(), providers = [], { now = Date.now(), key } = {}) {
+export function buildStats(stats = emptyUsageStats(), providers = [], { now = Date.now(), key, keys: configuredKeys } = {}) {
   const totals = stats.totals ?? []
   const recent = stats.recent ?? []
   const labels = [...new Set(totals.map((item) => item.keyLabel || ''))]
@@ -76,11 +76,44 @@ export function buildStats(stats = emptyUsageStats(), providers = [], { now = Da
       windows: windowsFor(row, providers, recent, now, key),
     }
   }).sort((left, right) => right.total - left.total || left.model.localeCompare(right.model))
+  const configured = Array.isArray(configuredKeys) ? configuredKeys.map((item) => String(item?.label || item || '')).filter(Boolean) : []
+  const known = [...new Set([...configured, ...labels.filter(Boolean)])].sort((left, right) => left.localeCompare(right))
   return {
-    keys: labels.filter(Boolean).sort((left, right) => left.localeCompare(right)),
+    keys: known,
     anonymous: labels.includes(''),
+    byKey: usageByKey(stats, configured),
     models,
   }
+}
+
+export function usageByKey(stats = emptyUsageStats(), configured = []) {
+  const rows = new Map()
+  const ensure = (label) => {
+    const key = String(label || '')
+    const row = rows.get(key) ?? { key, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0, actualCost: 0, estimatedCost: 0, actualCurrency: '' }
+    rows.set(key, row)
+    return row
+  }
+  for (const item of configured) {
+    const label = String(item?.label || item || '').trim()
+    if (label) ensure(label)
+  }
+  for (const item of stats.totals ?? []) {
+    const row = ensure(item.keyLabel)
+    row.input += finite(item.input)
+    row.output += finite(item.output)
+    row.cacheRead += finite(item.cacheRead)
+    row.cacheWrite += finite(item.cacheWrite)
+    row.requests += finite(item.requests)
+    row.actualCost += finite(item.actualCost)
+    row.estimatedCost += finite(item.estimatedCost)
+    if (finite(item.actualCost) && item.actualCurrency) row.actualCurrency = String(item.actualCurrency)
+  }
+  return [...rows.values()].map((row) => {
+    const cacheRead = Math.min(row.input, row.cacheRead)
+    const cacheWrite = Math.min(Math.max(0, row.input - cacheRead), row.cacheWrite)
+    return { ...row, cacheRead, cacheWrite, total: row.input + row.output }
+  }).sort((left, right) => right.total - left.total || left.key.localeCompare(right.key))
 }
 
 function windowsFor(row, providers, recent, now, key) {

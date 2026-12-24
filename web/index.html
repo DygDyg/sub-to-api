@@ -135,6 +135,8 @@
     .catalog-id { display: flex; align-items: center; gap: .25rem; min-width: 0; }
     .url-line a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
     .settings-key { display: grid; grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr); gap: .5rem; align-items: stretch; }
+    .settings-key-card { border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius); padding: .75rem; display: grid; gap: .65rem; }
+    .settings-key-models .model-list { max-height: 14rem; }
     #settings-form .input-group { min-width: 0; }
     #settings-form .input-group > .form-control { min-width: 0; }
     #settings-form .input-group > .btn-icon { width: 2.5rem; height: auto; align-self: stretch; }
@@ -420,8 +422,8 @@
                 </div>
               </article>
             </div>
-            <div class="col-lg-6">
-              <article class="card shadow-sm h-100">
+            <div class="col-12">
+              <article class="card shadow-sm">
                 <div class="card-body vstack gap-3">
                   <div class="d-flex justify-content-between align-items-center gap-3">
                     <h2 class="h6 mb-0">Ключи API</h2>
@@ -437,6 +439,7 @@
                     </select>
                   </div>
                   <p id="api-key-note" class="text-body-secondary small mb-0"></p>
+                  <p class="text-body-secondary small mb-0">У каждого ключа можно оставить все модели или выбрать свой список. Статистика ниже и во вкладке «Статистика» считается отдельно по подписи ключа.</p>
                   <div id="api-keys" class="vstack gap-2"></div>
                 </div>
               </article>
@@ -695,7 +698,7 @@
                 </select>
               </div>
               <div>
-                <label class="form-label" for="stats-key">Фильтр</label>
+                <label class="form-label" for="stats-key">Ключ</label>
                 <select id="stats-key" class="form-select"></select>
               </div>
               <button type="button" id="stats-refresh" class="btn btn-outline-secondary btn-icon" title="Обновить статистику" aria-label="Обновить статистику">
@@ -711,7 +714,7 @@
         <section id="tab-docs" class="tab">
           <div class="mb-4">
             <h1 class="h3 mb-1">Документация</h1>
-            <p class="text-body-secondary mb-0">OpenAI-совместимый адрес для других программ. Подойдёт любой ключ из списка. Нужен ли он, зависит от адреса: только из интернета, ещё и из локальной сети или везде. Передайте его в <code>Authorization: Bearer …</code> или <code>x-api-key</code>.</p>
+            <p class="text-body-secondary mb-0">OpenAI-совместимый адрес для других программ. Подойдёт любой ключ из списка. Нужен ли он, зависит от адреса: только из интернета, ещё и из локальной сети или везде. Передайте его в <code>Authorization: Bearer …</code> или <code>x-api-key</code>. Если у ключа задан список моделей, <code>/v1/models</code> и запросы отдают только их.</p>
           </div>
           <div class="card shadow-sm mb-3">
             <div class="card-body">

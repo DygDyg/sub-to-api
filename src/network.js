@@ -36,12 +36,36 @@ export function apiKeysOf(settings) {
     const label = String(item?.label ?? '').trim()
     if (!key || !label) continue
     if (keys.some((entry) => entry.key === key)) continue
-    keys.push({ id: String(item.id || ''), label: label.slice(0, 80), key })
+    const models = keyModelsOf(item)
+    keys.push({ id: String(item.id || ''), label: label.slice(0, 80), key, ...(models ? { models } : {}) })
   }
   if (!keys.length && String(settings?.apiKey ?? '').trim()) {
     keys.push({ id: 'legacy', label: 'Основной', key: String(settings.apiKey).trim() })
   }
   return keys
+}
+
+/** Список моделей ключа: отсутствует — все модели, массив — только эти id. */
+export function keyModelsOf(item) {
+  if (!Array.isArray(item?.models)) return undefined
+  const models = []
+  for (const value of item.models) {
+    const id = String(value ?? '').trim()
+    if (!id.includes('/') || id.length > 200) continue
+    if (!models.includes(id)) models.push(id)
+    if (models.length >= 400) break
+  }
+  return models
+}
+
+export function keyAllowsModel(models, id) {
+  return !Array.isArray(models) || models.includes(String(id || ''))
+}
+
+export function filterByKeyModels(rows, models, idOf = (row) => row.id) {
+  if (!Array.isArray(models)) return rows
+  const allowed = new Set(models)
+  return rows.filter((row) => allowed.has(idOf(row)))
 }
 
 export function normalizeSettingsKeyScope(value) {

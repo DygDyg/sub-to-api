@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildStats, recordUsage } from '../src/stats.js'
+import { buildStats, recordUsage, usageByKey } from '../src/stats.js'
 
 test('stats keep key totals apart and do not stretch one key to the whole limit', () => {
   const now = 1_000_000_000_000
@@ -19,6 +19,16 @@ test('stats keep key totals apart and do not stretch one key to the whole limit'
   assert.equal(home.models[0].windows[0].percent, 10)
   assert.ok(home.models[0].windows[0].percent <= 40)
   assert.deepEqual(buildStats(stats, [{ id: 'codex', usage: { supported: false, windows: [] } }], { now }).models[0].windows, [])
+})
+
+test('stats list configured keys even before the first request', () => {
+  const now = 1_000_000_000_000
+  let stats = recordUsage(undefined, { model: 'codex/a', provider: 'codex', keyLabel: 'Дом', input: 100, output: 20 }, now)
+  stats = recordUsage(stats, { model: 'codex/b', provider: 'codex', keyLabel: 'Ноут', input: 10, output: 5 }, now)
+  const all = buildStats(stats, [], { now, keys: [{ label: 'Дом' }, { label: 'Ноут' }, { label: 'Планшет' }] })
+  assert.deepEqual(all.keys, ['Дом', 'Ноут', 'Планшет'])
+  assert.deepEqual(all.byKey.map((row) => [row.key, row.requests, row.total]), [['Дом', 1, 120], ['Ноут', 1, 15], ['Планшет', 0, 0]])
+  assert.equal(usageByKey(stats, ['Дом']).find((row) => row.key === 'Дом').input, 100)
 })
 
 test('stats keep cache reads and writes inside input and survive old rows', () => {

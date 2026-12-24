@@ -83,7 +83,7 @@ async function load({ refreshUsage = false } = {}) {
   document.querySelector('#port').value = overview.settings.port
   document.querySelector('#exposure').value = overview.settings.exposure || 'localhost'
   document.querySelector('#api-key-scope').value = overview.settings.apiKeyScope || 'localhost'
-  renderApiKeys(overview.settings.apiKeys ?? [])
+  await renderApiKeys(overview.settings.apiKeys ?? [], overview.keyUsage ?? [])
   document.querySelector('#settings-exposure').value = overview.settings.settingsExposure || 'localhost'
   document.querySelector('#settings-key-scope').value = overview.settings.settingsKeyScope || 'internet'
   document.querySelector('#settings-key').value = overview.settings.settingsKey || ''
@@ -1193,16 +1193,120 @@ function newApiKey() {
   return `sta_${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
-function renderApiKeys(keys) {
+let keyModelCatalog = []
+let keyUsageByLabel = new Map()
+let pendingStatsKey = null
+
+async function loadKeyModelCatalog() {
+  const [catalog, pools] = await Promise.all([
+    api('/api/catalog').catch(() => ({ data: [] })),
+    api('/api/pools').catch(() => ({ data: [] })),
+  ])
+  const models = (catalog.data ?? []).filter((model) => model.enabled !== false).map((model) => ({
+    id: model.id,
+    name: model.name || model.id,
+    provider: model.provider || '',
+    capability: model.capability || 'chat',
+  }))
+  const poolRows = (pools.data ?? []).map((pool) => ({ id: `pool/${pool.id}`, name: pool.id, provider: 'Пул', capability: 'chat' }))
+  keyModelCatalog = [...poolRows, ...models]
+}
+
+async function renderApiKeys(keys, usage = []) {
+  keyUsageByLabel = new Map((usage ?? []).map((item) => [item.key, item]))
+  await loadKeyModelCatalog().catch(() => { keyModelCatalog = [] })
   document.querySelector('#api-keys').replaceChildren(...keys.map((item) => apiKeyRow(item)))
   syncApiKeyScope()
 }
 
+function apiKeyUsageText(label) {
+  const usage = keyUsageByLabel.get(label)
+  if (!usage || !usage.requests) return 'Пока нет запросов'
+  return `${usage.requests} ${pluralRequests(usage.requests)} · ${formatTokens(usage.total)} токенов`
+}
+
+function pluralRequests(count) {
+  const mod10 = count % 10
+  const mod100 = count % 100
+  if (mod10 === 1 && mod100 !== 11) return 'запрос'
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'запроса'
+  return 'запросов'
+}
+
+function apiKeyModelsOf(item) {
+  return Array.isArray(item.models) ? item.models : null
+}
+
+function apiKeyModelOptions(selected) {
+  const seen = new Set(keyModelCatalog.map((model) => model.id))
+  const extra = (selected ?? []).filter((id) => !seen.has(id)).map((id) => ({ id, name: id, provider: '', capability: 'chat' }))
+  return [...keyModelCatalog, ...extra]
+}
+
 function apiKeyRow(item) {
   const row = document.createElement('div')
-  row.className = 'settings-key'
+  row.className = 'settings-key-card'
   row.dataset.id = item.id || newId()
-  row.innerHTML = `<input class="form-control" data-label placeholder="Для кого" maxlength="80" autocomplete="off" value="${escape(item.label || '')}"><div class="input-group"><input class="form-control" data-key type="password" autocomplete="off" spellcheck="false" value="${escape(item.key || '')}"><button type="button" class="btn btn-outline-secondary btn-icon" data-show title="Показать" aria-label="Показать"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="btn btn-outline-secondary btn-icon" data-copy title="Копировать" aria-label="Копировать"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5h10"/></svg></button><button type="button" class="btn btn-outline-secondary btn-icon" data-new title="Новый ключ" aria-label="Новый ключ"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6"/><path d="M3 20v-6h6"/><path d="M20 10a8 8 0 0 0-14-3L3 10"/><path d="M4 14a8 8 0 0 0 14 3l3-3"/></svg></button><button type="button" class="btn btn-outline-secondary btn-icon" data-remove title="Удалить" aria-label="Удалить"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`
+  const selected = apiKeyModelsOf(item)
+  const restricted = Boolean(selected)
+  const options = apiKeyModelOptions(selected)
+  const checked = new Set(selected ?? [])
+  const modelRows = options.map((model) => `<label class="model-option py-1"><input class="form-check-input" type="checkbox" data-model value="${escape(model.id)}" ${checked.has(model.id) ? 'checked' : ''}><span class="model-option-text"><strong class="model-with-provider">${model.provider && model.provider !== 'Пул' ? providerMark(providerIdOfCatalog(model), model.provider) : ''}<span>${escape(model.name)}</span></strong><small class="text-body-secondary"><code>${escape(model.id)}</code>${model.capability && model.capability !== 'chat' ? ` · ${escape(model.capability)}` : ''}</small></span></label>`).join('')
+  row.innerHTML = `<div class="settings-key"><input class="form-control" data-label placeholder="Для кого" maxlength="80" autocomplete="off" value="${escape(item.label || '')}"><div class="input-group"><input class="form-control" data-key type="password" autocomplete="off" spellcheck="false" value="${escape(item.key || '')}"><button type="button" class="btn btn-outline-secondary btn-icon" data-show title="Показать" aria-label="Показать"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="btn btn-outline-secondary btn-icon" data-copy title="Копировать" aria-label="Копировать"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5h10"/></svg></button><button type="button" class="btn btn-outline-secondary btn-icon" data-new title="Новый ключ" aria-label="Новый ключ"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6"/><path d="M3 20v-6h6"/><path d="M20 10a8 8 0 0 0-14-3L3 10"/><path d="M4 14a8 8 0 0 0 14 3l3-3"/></svg></button><button type="button" class="btn btn-outline-secondary btn-icon" data-remove title="Удалить" aria-label="Удалить"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span class="small text-body-secondary" data-usage>${escape(apiKeyUsageText(item.label || ''))}</span>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-stats>Статистика</button>
+    </div>
+    <label class="form-check mb-0"><input class="form-check-input" type="checkbox" data-all-models ${restricted ? '' : 'checked'}><span class="form-check-label">Все модели</span></label>
+    <details class="border rounded settings-key-models" data-models-picker ${restricted ? '' : 'hidden'} ${restricted ? 'open' : ''}>
+      <summary class="d-flex justify-content-between align-items-center gap-2 px-3 py-2"><strong>Доступные модели</strong><span class="text-body-secondary small" data-model-count>${restricted ? `${checked.size} из ${options.length}` : 'все'}</span></summary>
+      <div class="p-3 vstack gap-2">
+        <input class="form-control form-control-sm" type="search" data-model-filter placeholder="Поиск по моделям" aria-label="Поиск моделей ключа" autocomplete="off">
+        <div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-all>Все</button><button type="button" class="btn btn-outline-secondary btn-sm" data-none>Ничего</button></div>
+        <div class="model-list">${modelRows || '<p class="text-body-secondary small mb-0">Модели появятся после входа в подписку</p>'}</div>
+        <p class="text-body-secondary small mb-0" data-no-models role="status" hidden>Модели не найдены</p>
+      </div>
+    </details>`
+  const allModels = row.querySelector('[data-all-models]')
+  const picker = row.querySelector('[data-models-picker]')
+  const count = row.querySelector('[data-model-count]')
+  const search = row.querySelector('[data-model-filter]')
+  const list = row.querySelector('.model-list')
+  const noModels = row.querySelector('[data-no-models]')
+  const modelInputs = () => [...row.querySelectorAll('[data-model]')]
+  const syncModels = () => {
+    const limited = !allModels.checked
+    picker.hidden = !limited
+    if (limited) picker.open = true
+    const picked = modelInputs().filter((input) => input.checked).length
+    count.textContent = limited ? `${picked} из ${modelInputs().length}` : 'все'
+  }
+  allModels.onchange = syncModels
+  row.querySelector('[data-all]').onclick = () => {
+    for (const input of modelInputs()) input.checked = true
+    syncModels()
+  }
+  row.querySelector('[data-none]').onclick = () => {
+    for (const input of modelInputs()) input.checked = false
+    syncModels()
+  }
+  list.onchange = syncModels
+  search.oninput = () => {
+    const query = search.value.trim().toLowerCase()
+    let matches = 0
+    for (const option of list.querySelectorAll('.model-option')) {
+      option.hidden = Boolean(query) && !option.textContent.toLowerCase().includes(query)
+      if (!option.hidden) matches += 1
+    }
+    noModels.hidden = !query || matches > 0
+  }
+  row.querySelector('[data-label]').oninput = () => {
+    row.querySelector('[data-usage]').textContent = apiKeyUsageText(row.querySelector('[data-label]').value.trim())
+  }
+  row.querySelector('[data-stats]').onclick = () => {
+    pendingStatsKey = row.querySelector('[data-label]').value.trim()
+    location.hash = '#stats'
+  }
   row.querySelector('[data-show]').onclick = () => {
     const input = row.querySelector('[data-key]')
     const button = row.querySelector('[data-show]')
@@ -1222,15 +1326,27 @@ function apiKeyRow(item) {
     row.remove()
     syncApiKeyScope()
   }
+  syncModels()
   return row
 }
 
+function providerIdOfCatalog(model) {
+  const id = String(model.id || '')
+  return id.includes('/') ? id.slice(0, id.indexOf('/')) : ''
+}
+
 function collectApiKeys() {
-  return [...document.querySelectorAll('#api-keys > div')].map((row) => ({
-    id: row.dataset.id,
-    label: row.querySelector('[data-label]').value.trim(),
-    key: row.querySelector('[data-key]').value.trim(),
-  }))
+  return [...document.querySelectorAll('#api-keys > .settings-key-card')].map((row) => {
+    const all = row.querySelector('[data-all-models]').checked
+    const models = all ? undefined : [...row.querySelectorAll('[data-model]:checked')].map((input) => input.value)
+    if (!all && !models.length) throw new Error(`У ключа «${row.querySelector('[data-label]').value.trim() || 'без подписи'}» выберите хотя бы одну модель или включите «Все модели»`)
+    return {
+      id: row.dataset.id,
+      label: row.querySelector('[data-label]').value.trim(),
+      key: row.querySelector('[data-key]').value.trim(),
+      ...(models ? { models } : {}),
+    }
+  })
 }
 document.querySelector('#add-api-key').onclick = () => {
   document.querySelector('#api-keys').append(apiKeyRow({ id: newId(), label: '', key: newApiKey() }))
@@ -2057,7 +2173,8 @@ let statsRequestId = 0
 
 async function loadStats({ refresh = false } = {}) {
   const select = document.querySelector('#stats-key')
-  const chosen = select.value
+  const chosen = pendingStatsKey == null ? select.value : pendingStatsKey
+  pendingStatsKey = null
   const params = new URLSearchParams()
   if (chosen && chosen !== '*') params.set('key', chosen === '-' ? '' : chosen)
   if (refresh) params.set('refresh', '1')
@@ -2074,9 +2191,14 @@ async function loadStats({ refresh = false } = {}) {
     if (stats.anonymous) options.push('<option value="-">Без ключа</option>')
     for (const key of stats.keys ?? []) options.push(`<option value="${escape(key)}">${escape(key)}</option>`)
     select.innerHTML = options.join('')
-    const next = [...select.options].some((option) => option.value === chosen) ? chosen : '*'
+    const wanted = !chosen || chosen === '*' ? '*' : chosen === '-' ? '-' : chosen
+    const next = [...select.options].some((option) => option.value === wanted) ? wanted : '*'
     select.value = next
-    renderStats(stats)
+    if (next !== wanted) {
+      pendingStatsKey = next
+      return loadStats({ refresh })
+    }
+    renderStats(stats, next)
     statsPayload = stats
     const updatedAt = new Date(stats.updatedAt || Date.now())
     status.textContent = `Последнее обновление: ${updatedAt.toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}`
@@ -2091,17 +2213,18 @@ async function loadStats({ refresh = false } = {}) {
   }
 }
 
-function renderStats(stats) {
+function renderStats(stats, key = document.querySelector('#stats-key').value) {
   const charts = document.querySelector('#stats-charts')
   const table = document.querySelector('#stats-table')
+  const mode = cacheMode()
+  const keys = key === '*' || !key ? statsKeysTable(stats.byKey ?? [], mode) : ''
   if (!stats.models?.length) {
     charts.replaceChildren()
-    table.innerHTML = '<p class="text-body-secondary mb-0">Пока нет запросов. Цифры появятся после первых вызовов.</p>'
+    table.innerHTML = `${keys}<p class="text-body-secondary mb-0">${keys ? 'У этого ключа пока нет запросов к моделям.' : 'Пока нет запросов. Цифры появятся после первых вызовов.'}</p>`
     return
   }
-  const mode = cacheMode()
   charts.innerHTML = statsCharts(stats.models, mode)
-  table.innerHTML = statsTable(stats.models, mode)
+  table.innerHTML = `${keys}${statsTable(stats.models, mode)}`
 }
 
 function cacheMode() {
@@ -2116,6 +2239,16 @@ function freshInput(model) {
 function viewTotal(model, mode) {
   if (mode === 'hide') return freshInput(model) + (model.output || 0)
   return (model.input || 0) + (model.output || 0)
+}
+
+function statsKeysTable(rows, mode) {
+  if (!rows.length) return ''
+  const body = rows.map((row) => {
+    const name = row.key ? row.key : 'Без ключа'
+    const input = mode === 'include' ? row.input : freshInput(row)
+    return `<tr data-stats-key="${escape(row.key || '-')}"><td>${escape(name)}</td><td class="text-end">${formatTokens(row.requests)}</td><td class="text-end">${formatTokens(input)}</td><td class="text-end">${formatTokens(row.output)}</td><td class="text-end">${formatTokens(viewTotal(row, mode))}</td></tr>`
+  }).join('')
+  return `<div class="table-responsive card shadow-sm mb-3"><table class="table align-middle mb-0"><thead><tr><th>Ключ</th><th class="text-end">Запросы</th><th class="text-end">Вход</th><th class="text-end">Выход</th><th class="text-end">Всего</th></tr></thead><tbody>${body}</tbody></table></div>`
 }
 
 function statsTable(models, mode) {
@@ -2152,6 +2285,12 @@ function cacheCellText(model) {
 
 document.querySelector('#stats-refresh').onclick = () => loadStats({ refresh: true })
 document.querySelector('#stats-key').onchange = () => loadStats()
+document.querySelector('#stats-table').onclick = (event) => {
+  const row = event.target.closest('[data-stats-key]')
+  if (!row) return
+  document.querySelector('#stats-key').value = row.dataset.statsKey
+  loadStats()
+}
 document.querySelector('#stats-cache').onchange = () => {
   localStorage.setItem('stats-cache', document.querySelector('#stats-cache').value)
   if (statsPayload) renderStats(statsPayload)
