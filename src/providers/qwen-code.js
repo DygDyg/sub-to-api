@@ -125,9 +125,10 @@ export class QwenCodeProvider extends SessionProvider {
   #attempt
   #refreshes = new Map()
 
-  constructor(store, { fetch = createProviderFetch(store, 'qwen-code') } = {}) {
-    super(store, 'qwen-code', 'Qwen Code')
-    this.fetch = fetch
+  constructor(store, { fetch, id = 'qwen-code', label = 'Qwen Code' } = {}) {
+    super(store, id, label)
+    this.kind = 'qwen-code'
+    this.fetch = fetch ?? createProviderFetch(store, id)
   }
 
   async #auth(path, { form, accessToken, signal } = {}) {

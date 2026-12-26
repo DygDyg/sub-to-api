@@ -106,7 +106,7 @@ async function load({ refreshUsage = false } = {}) {
   loadUpdate().catch(() => undefined)
   const open = new Set(JSON.parse(localStorage.getItem('provider-open') || '[]'))
   const connected = overview.providers.filter((provider) => provider.custom || provider.accounts.length)
-  const available = overview.providers.filter((provider) => !provider.custom && !provider.accounts.length)
+  const available = connectKinds(overview.providers)
   providers.replaceChildren(...connected.map((provider) => renderProvider(provider, open.has(provider.id))))
   document.querySelector('#open-connect').onclick = () => openConnect(available)
   limitsSeq += 1
@@ -230,6 +230,7 @@ function renderProvider(provider, opened) {
   const card = document.createElement('details')
   card.className = `card provider shadow-sm${provider.enabled === false ? ' provider-disabled' : ''}`
   card.dataset.id = provider.id
+  card.dataset.kind = provider.kind || provider.id
   card.open = opened
   card.ontoggle = () => localStorage.setItem('provider-open', JSON.stringify([...providers.querySelectorAll('details[open]')].map((item) => item.dataset.id)))
   const connected = provider.accounts.length > 0
@@ -242,12 +243,12 @@ function renderProvider(provider, opened) {
       <ul class="list-group">${accounts}</ul>
       <div data-usage class="vstack gap-3"><p class="text-body-secondary mb-0">Квота загружается…</p></div>
       ${providerLimitsSpoiler(provider)}
-      ${provider.id === 'grokbot' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели Cursor <span class="text-body-secondary">для теста, это не список Grok Bot</span></span></label>` : ''}
-      ${provider.id === 'cursor' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели <span class="text-body-secondary">включая варианты усилия</span></span></label>` : ''}
+      ${(provider.kind || provider.id) === 'grokbot' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели Cursor <span class="text-body-secondary">для теста, это не список Grok Bot</span></span></label>` : ''}
+      ${(provider.kind || provider.id) === 'cursor' ? `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-show-all ${provider.showAllModels ? 'checked' : ''}><span class="form-check-label">Показать все модели <span class="text-body-secondary">включая варианты усилия</span></span></label>` : ''}
       <div data-models><p class="text-body-secondary mb-0">Модели загружаются…</p></div>
       <p class="error small mb-0" data-status></p>
       ${provider.custom ? '<div class="d-flex gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-custom-edit>Изменить</button><button type="button" class="btn btn-outline-danger btn-sm" data-custom-remove>Удалить</button></div>' : ''}
-      ${provider.id === 'antigravity' ? `<input class="form-control" name="clientId" placeholder="Google OAuth client ID" value="${escape(provider.clientId ?? '')}">` : ''}
+      ${(provider.kind || provider.id) === 'antigravity' && !provider.alias ? `<input class="form-control" name="clientId" placeholder="Google OAuth client ID" value="${escape(provider.clientId ?? '')}">` : ''}
       <form hidden class="vstack gap-2">
         <input class="form-control" name="callback" placeholder="Callback URL или код">
         <div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Завершить вход</button><button type="button" class="btn btn-outline-secondary" data-cancel>Отмена</button></div>
@@ -270,8 +271,10 @@ function renderProvider(provider, opened) {
       card.querySelector('[data-status]').textContent = error.message
     }
   }
-  if (provider.custom) {
+  if (provider.custom || provider.alias) {
     card.querySelectorAll('[data-logout]').forEach((button) => button.remove())
+  }
+  if (provider.custom) {
     card.querySelector('[data-custom-edit]').onclick = () => openCustomForm(customProviderList.find((item) => item.id === provider.id))
     card.querySelector('[data-custom-remove]').onclick = async () => {
       if (!confirm(`Удалить провайдера «${provider.label}»?`)) return
@@ -354,50 +357,102 @@ function renderProvider(provider, opened) {
   return card
 }
 
+function suffixHint(kind, suffix) {
+  if (kind === 'cursor') return `Модели будут называться cursor${suffix}/… и cursor_api${suffix}/…`
+  return `Модели будут называться ${kind}${suffix}/…`
+}
+
+function connectKinds(list) {
+  const kinds = []
+  const seen = new Set()
+  for (const provider of list) {
+    if (provider.custom || provider.alias) continue
+    const kind = provider.kind || provider.id
+    if (seen.has(kind) || kind !== provider.id) continue
+    seen.add(kind)
+    const connected = list.some((item) => !item.alias && (item.kind || item.id) === kind && item.accounts.length)
+    kinds.push({ ...provider, id: kind, connected, nextSuffix: provider.nextSuffix || '2' })
+  }
+  return kinds
+}
+
 function openConnect(available) {
   const dialog = document.querySelector('#connect-dialog')
   const list = document.querySelector('#connect-list')
   const status = document.querySelector('#connect-status')
   const form = document.querySelector('#connect-form')
+  const suffixWrap = document.querySelector('#connect-suffix-wrap')
+  const suffixInput = document.querySelector('#connect-suffix')
   let current = ''
+  let pendingKind = ''
   status.textContent = ''
   form.hidden = true
-  const oauth = available.map((provider) => `<div class="d-flex justify-content-between align-items-center gap-3 border rounded p-3"><div><strong class="model-with-provider">${providerMark(provider.id, provider.label)}<span>${escape(provider.label)}</span></strong><br><span class="text-body-secondary small">${provider.loginKind === 'disabled' ? 'вход через подписку запрещён' : provider.loginKind}</span></div><button type="button" class="btn btn-primary btn-sm" data-connect="${provider.id}">Подключить</button></div>`).join('')
+  suffixWrap.hidden = true
+  const oauth = available.map((provider) => `<div class="d-flex justify-content-between align-items-center gap-3 border rounded p-3"><div><strong class="model-with-provider">${providerMark(provider.id, provider.label)}<span>${escape(provider.label)}</span></strong><br><span class="text-body-secondary small">${provider.loginKind === 'disabled' ? 'вход через подписку запрещён' : provider.connected ? 'можно добавить ещё один аккаунт' : provider.loginKind}</span></div><button type="button" class="btn btn-primary btn-sm" data-connect="${provider.id}" data-connected="${provider.connected ? '1' : ''}" data-suffix="${escape(provider.nextSuffix || '2')}">${provider.connected ? 'Добавить' : 'Подключить'}</button></div>`).join('')
   const custom = '<div class="d-flex justify-content-between align-items-center gap-3 border rounded p-3"><div><strong>OpenAI-совместимый API</strong><br><span class="text-body-secondary small">api key · OpenAI, OpenRouter, DeepSeek, Ollama, Anthropic</span></div><button type="button" class="btn btn-primary btn-sm" data-custom>Подключить</button></div>'
   list.innerHTML = oauth + custom
   list.querySelector('[data-custom]').onclick = () => {
     dialog.close()
     openCustomForm()
   }
+  const startLogin = async (kind, suffix) => {
+    current = kind
+    status.textContent = ''
+    const login = await api(`/api/providers/${kind}/login`, { method: 'POST', body: JSON.stringify({ clientId: form.querySelector('[name="clientId"]').value, suffix }) })
+    current = login.providerId || kind
+    const url = login.authorizeUrl || login.verificationUrl
+    const authLink = form.querySelector('[data-auth-link]')
+    authLink.hidden = !url
+    if (url) {
+      authLink.href = url
+      window.open(url, '_blank', 'noopener')
+    } else authLink.removeAttribute('href')
+    form.querySelector('[name="callback"]').hidden = Boolean(login.userCode)
+    form.querySelector('[name="clientId"]').hidden = kind !== 'antigravity'
+    suffixWrap.hidden = true
+    form.hidden = false
+    form.querySelector('[data-instructions]').textContent = login.userCode ? `Код: ${login.userCode}. ${login.instructions}` : login.instructions
+  }
   list.querySelectorAll('[data-connect]').forEach((button) => {
     button.onclick = async () => {
-      current = button.dataset.connect
+      pendingKind = button.dataset.connect
       status.textContent = ''
       try {
-        const login = await api(`/api/providers/${current}/login`, { method: 'POST', body: JSON.stringify({ clientId: form.querySelector('[name="clientId"]').value }) })
-        const url = login.authorizeUrl || login.verificationUrl
-        const authLink = form.querySelector('[data-auth-link]')
-        authLink.hidden = !url
-        if (url) {
-          authLink.href = url
-          window.open(url, '_blank', 'noopener')
-        } else authLink.removeAttribute('href')
-        form.querySelector('[name="callback"]').hidden = Boolean(login.userCode)
-        form.querySelector('[name="clientId"]').hidden = current === 'qwen-code'
-        form.hidden = false
-        form.querySelector('[data-instructions]').textContent = login.userCode ? `Код: ${login.userCode}. ${login.instructions}` : login.instructions
+        if (button.dataset.connected) {
+          current = ''
+          suffixInput.value = button.dataset.suffix || '2'
+          suffixWrap.hidden = false
+          form.querySelector('[name="callback"]').hidden = true
+          form.querySelector('[name="clientId"]').hidden = pendingKind !== 'antigravity'
+          form.querySelector('[data-auth-link]').hidden = true
+          form.querySelector('[data-instructions]').textContent = 'Укажите суффикс и продолжите вход. Второй аккаунт получит свои ссылки на модели.'
+          document.querySelector('#connect-suffix-hint').textContent = suffixHint(pendingKind, suffixInput.value || '2')
+          form.hidden = false
+          suffixInput.focus()
+          return
+        }
+        await startLogin(pendingKind, '')
       } catch (error) { status.textContent = error.message }
     }
   })
+  suffixInput.oninput = () => {
+    document.querySelector('#connect-suffix-hint').textContent = suffixHint(pendingKind, suffixInput.value.trim() || '2')
+  }
   document.querySelector('#connect-cancel').onclick = async () => {
     if (current) await api(`/api/providers/${current}/cancel`, { method: 'POST', body: '{}' }).catch(() => undefined)
     form.hidden = true
+    suffixWrap.hidden = true
   }
   document.querySelector('#connect-finish').onclick = async () => {
     const button = document.querySelector('#connect-finish')
     button.disabled = true
-    status.textContent = 'Жду подтверждение входа…'
+    status.textContent = current ? 'Жду подтверждение входа…' : 'Открываю вход…'
     try {
+      if (!current) {
+        await startLogin(pendingKind, suffixInput.value.trim())
+        status.textContent = ''
+        return
+      }
       await api(`/api/providers/${current}/complete`, { method: 'POST', body: JSON.stringify({ callback: form.querySelector('[name="callback"]').value }) })
       dialog.close()
       await load()
@@ -462,15 +517,25 @@ function providerId(value) {
   return String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'custom'
 }
 
+function providerKindOf(value) {
+  const id = providerId(value)
+  if (id === 'cursor_api' || id.startsWith('cursor_api')) return 'cursor'
+  for (const kind of ['qwen-code', 'antigravity', 'grokbot', 'cursor', 'copilot', 'claude', 'codex', 'grok']) {
+    if (id === kind || (id.startsWith(kind) && /^[a-z0-9][a-z0-9_-]{0,15}$/.test(id.slice(kind.length)))) return kind
+  }
+  return id
+}
+
 function providerMark(provider, label = provider) {
   const id = providerId(provider)
+  const kind = providerKindOf(id)
   const custom = customProviderList.find((item) => item.id === id)
-  const glyph = { codex: 'O', claude: 'A', grok: 'X', grokbot: 'B', cursor: 'G', copilot: 'C', antigravity: 'G', 'qwen-code': 'Q' }[id] ?? 'API'
-  const builtInLogo = ['codex', 'claude', 'grok', 'grokbot', 'cursor', 'copilot', 'antigravity'].includes(id) ? `/providers/${id}.png` : ''
+  const glyph = { codex: 'O', claude: 'A', grok: 'X', grokbot: 'B', cursor: 'G', copilot: 'C', antigravity: 'G', 'qwen-code': 'Q' }[kind] ?? 'API'
+  const builtInLogo = ['codex', 'claude', 'grok', 'grokbot', 'cursor', 'copilot', 'antigravity'].includes(kind) ? `/providers/${kind}.png` : ''
   let favicon = builtInLogo ? `<img src="${builtInLogo}" alt="" aria-hidden="true">` : ''
   if (!favicon && custom?.baseUrl) favicon = `<img src="/api/providers/${encodeURIComponent(id)}/favicon" alt="" aria-hidden="true">`
   const title = custom?.label || label || provider || 'Провайдер'
-  return `<span class="provider-mark ${custom ? 'custom' : escape(id)}${builtInLogo ? ' has-logo' : ''}" title="${escape(title)}" aria-label="${escape(title)}"><b>${glyph}</b>${favicon}</span>`
+  return `<span class="provider-mark ${custom ? 'custom' : escape(kind)}${builtInLogo ? ' has-logo' : ''}" title="${escape(title)}" aria-label="${escape(title)}"><b>${glyph}</b>${favicon}</span>`
 }
 
 function providerOfModel(model) {
@@ -760,8 +825,8 @@ async function renderSideLimits(usageRequest) {
     sideLimitsUpdated.removeAttribute('title')
   }
   scheduleLimitsRefresh()
-  const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => usage.paymentBlocked || manualSubscriptionProviders.has(id) || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription)
-  const signature = JSON.stringify([limitsViewStore, rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, manualSubscriptionProviders.has(id) ? usage.plan : undefined, subscriptionDate])])
+  const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => usage.paymentBlocked || manualSubscriptionProviders.has(providerKindOf(id)) || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription)
+  const signature = JSON.stringify([limitsViewStore, rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, manualSubscriptionProviders.has(providerKindOf(id)) ? usage.plan : undefined, subscriptionDate])])
   sideLimits.hidden = false
   sideLimitRows.hidden = !rows.length
   if (!rows.length) {
@@ -778,6 +843,7 @@ function sideLimit(provider) {
   const section = document.createElement('section')
   section.className = 'side-limit'
   section.dataset.id = provider.id
+  section.dataset.kind = providerKindOf(provider.id)
   const name = document.createElement('div')
   name.className = 'side-limit-name'
   const label = document.createElement('span')
@@ -803,6 +869,9 @@ function sideLimit(provider) {
 }
 
 const manualSubscriptionProviders = new Set(['codex', 'qwen-code'])
+function manualSubscriptionKind(provider) {
+  return providerKindOf(provider?.kind || provider?.id || provider)
+}
 const manualSubscriptionHints = {
   codex: 'Укажите дату из настроек оплаты ChatGPT. Чтобы удалить её, очистите поле и сохраните.',
   'qwen-code': 'Если срок Plus/Pro не подтянулся из chat.qwen.ai, укажите дату вручную. Чтобы удалить, очистите поле и сохраните.',
@@ -811,15 +880,15 @@ const manualSubscriptionHints = {
 function providerLimitsSpoiler(provider) {
   if (!provider.accounts.some((account) => account.isDefault)) return ''
   const blocks = []
-  if (manualSubscriptionProviders.has(provider.id)) {
-    blocks.push(`<div class="vstack gap-1"><label class="small" for="${escape(provider.id)}-subscription-date">Дата продления или окончания подписки</label><div class="d-flex flex-wrap gap-2"><input id="${escape(provider.id)}-subscription-date" class="form-control form-control-sm w-auto" type="date" value="${escape(provider.subscriptionDate || '')}"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-subscription-date>Сохранить дату</button></div><div class="small text-body-secondary">${escape(manualSubscriptionHints[provider.id] || 'Укажите дату из настроек оплаты. Чтобы удалить её, очистите поле и сохраните.')}</div></div>`)
+  if (manualSubscriptionProviders.has(manualSubscriptionKind(provider))) {
+    blocks.push(`<div class="vstack gap-1"><label class="small" for="${escape(provider.id)}-subscription-date">Дата продления или окончания подписки</label><div class="d-flex flex-wrap gap-2"><input id="${escape(provider.id)}-subscription-date" class="form-control form-control-sm w-auto" type="date" value="${escape(provider.subscriptionDate || '')}"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-subscription-date>Сохранить дату</button></div><div class="small text-body-secondary">${escape(manualSubscriptionHints[manualSubscriptionKind(provider)] || 'Укажите дату из настроек оплаты. Чтобы удалить её, очистите поле и сохраните.')}</div></div>`)
   }
-  if (provider.id === 'qwen-code') {
+  if (manualSubscriptionKind(provider) === 'qwen-code') {
     blocks.push(`<div class="vstack gap-1"><label class="small" for="qwen-code-chat-token">Сессия chat.qwen.ai для лимитов</label><input id="qwen-code-chat-token" class="form-control form-control-sm" type="password" autocomplete="off" placeholder="localStorage.token"><input id="qwen-code-chat-device" class="form-control form-control-sm" type="text" autocomplete="off" placeholder="localStorage.qwen_chat_device_id (необязательно)"><div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-outline-secondary btn-sm" data-save-qwen-chat-session>Подтянуть лимиты</button><button type="button" class="btn btn-outline-secondary btn-sm" data-clear-qwen-chat-session>Очистить сессию</button></div><div class="small text-body-secondary">Токен живёт ~15 минут. Скопируйте из DevTools → Application → Local Storage на chat.qwen.ai.</div></div>`)
   }
   let html = limitsViewSpoiler(provider.id)
   if (blocks.length) {
-    const title = provider.id === 'qwen-code' ? 'Настройки лимитов и подписки' : 'Дата подписки'
+    const title = manualSubscriptionKind(provider) === 'qwen-code' ? 'Настройки лимитов и подписки' : 'Дата подписки'
     html += `<details class="provider-limits-spoiler"><summary class="small text-body-secondary">${escape(title)}</summary><div class="vstack gap-3 mt-2">${blocks.join('')}</div></details>`
   }
   return html

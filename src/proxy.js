@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 import tls from 'node:tls'
 import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici'
 import { SocksClient } from 'socks'
+import { proxyParentId } from './providers/instances.js'
 
 export const PROXY_PROTOCOLS = ['http:', 'https:', 'socks5:', 'socks5h:']
 export const DIRECT = 'direct'
@@ -103,6 +104,18 @@ export function proxyFor(settings, providerId) {
   const own = String(settings?.providerProxies?.[providerId] ?? '').trim()
   if (own === DIRECT) return ''
   if (own) return own
+  const parent = proxyParentId(providerId)
+  if (parent) {
+    const inherited = String(settings?.providerProxies?.[parent] ?? '').trim()
+    if (inherited === DIRECT) return ''
+    if (inherited) return inherited
+    const kind = proxyParentId(parent)
+    if (kind) {
+      const kindProxy = String(settings?.providerProxies?.[kind] ?? '').trim()
+      if (kindProxy === DIRECT) return ''
+      if (kindProxy) return kindProxy
+    }
+  }
   const global = settings?.proxy
   if (global?.enabled && String(global.url ?? '').trim()) return String(global.url).trim()
   return ''

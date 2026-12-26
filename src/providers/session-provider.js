@@ -34,10 +34,7 @@ export class SessionProvider {
     const session = await this.exchange(callback, input)
     const key = session.account || session.accountId || session.email || `${this.id}-${Date.now().toString(36)}`
     await this.store.update((state) => {
-      const bucket = state.accounts[this.id] ?? { default: key, accounts: {} }
-      bucket.accounts[key] = { ...session, accountKey: key }
-      bucket.default ??= key
-      state.accounts[this.id] = bucket
+      state.accounts[this.id] = { default: key, accounts: { [key]: { ...session, accountKey: key } } }
     })
     return this.#view(key, session, true)
   }

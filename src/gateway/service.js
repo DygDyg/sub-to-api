@@ -9,6 +9,10 @@ import { writeFile } from 'node:fs/promises'
 import { applyBackup, backupFilename, buildBackup, parseBackup } from '../backup.js'
 import { APP_VERSION } from '../version.js'
 import { CustomApiProvider, normalizeCustomProvider, publicCustomProvider } from '../providers/custom.js'
+import { PROVIDER_IDS } from '../providers/types.js'
+import { createBuiltinProvider, createCursorApiProvider } from '../providers/factory.js'
+import { assertSuffix, cursorApiId, extraInstances, instanceId, instanceLabel, isCursorApiId, isCursorLoginId, kindInstanceIds, nextSuffix, providerKind } from '../providers/instances.js'
+import { cursorQuotaPool } from '../providers/cursor.js'
 import { codexVersion, resolveCodexVersion } from '../providers/codex-versions.js'
 import { authHeadersFor, probeRequest, runProbe } from '../providers/probe.js'
 import { detectCustomUsage } from '../providers/custom-usage.js'
@@ -48,6 +52,7 @@ export class GatewayService {
     const state = await this.store.update((current) => {
       summary = applyBackup(current, backup, { keepListen })
     })
+    await this.reloadInstances()
     await this.reloadCustom()
     this.usageCache.clear()
     this.modelCache.clear()
@@ -66,6 +71,48 @@ export class GatewayService {
         apiKeyScope: apiKeyScopeOf(state.settings),
       },
     }
+  }
+
+  /** Добавляет дополнительные аккаунты и карточки Cursor API. */
+  async reloadInstances() {
+    if (typeof this.store?.read !== 'function') return
+    if (!PROVIDER_IDS.every((id) => this.registry.adapters.has(id) || [...this.registry.adapters.values()].some((adapter) => adapter.kind === id))) return
+    const state = await this.store.read()
+    const next = []
+    for (const kind of PROVIDER_IDS) {
+      const logins = [this.registry.adapters.get(kind) ?? createBuiltinProvider(this.store, kind)]
+      for (const extra of extraInstances(state).filter((item) => item.kind === kind)) {
+        logins.push(this.registry.adapters.get(extra.id) ?? createBuiltinProvider(this.store, kind, extra.id, instanceLabel(kind, extra.id)))
+      }
+      for (const adapter of logins) {
+        next.push(adapter)
+        if (kind === 'cursor' && isCursorLoginId(adapter.id)) {
+          const apiId = cursorApiId(adapter.id)
+          const current = this.registry.adapters.get(apiId)
+          next.push(current?.parent === adapter ? current : createCursorApiProvider(adapter))
+        }
+      }
+    }
+    this.registry.setBuiltins(next)
+    await this.#migrateCursorEnabledModels()
+  }
+
+  async #migrateCursorEnabledModels() {
+    if (typeof this.store?.update !== 'function') return
+    await this.store.update((state) => {
+      const enabled = state.settings.enabledModels
+      if (!enabled) return
+      for (const id of Object.keys(enabled)) {
+        if (!isCursorLoginId(id) || !Array.isArray(enabled[id])) continue
+        const apiId = cursorApiId(id)
+        if (Array.isArray(enabled[apiId])) continue
+        const auto = []
+        const api = []
+        for (const modelId of enabled[id]) (cursorQuotaPool({ id: modelId }) === 'auto' ? auto : api).push(modelId)
+        enabled[id] = auto
+        if (api.length) enabled[apiId] = api
+      }
+    })
   }
 
   /** Пересоздаёт свои API-провайдеры из настроек. */
@@ -97,6 +144,7 @@ export class GatewayService {
     const original = String(input?.originalId ?? input?.id ?? '').trim().toLowerCase()
     const previous = (current.settings.customProviders ?? []).find((item) => item.id === original)
     const config = normalizeCustomProvider(input, previous)
+    if (this.registry.adapters.has(config.id)) throw Object.assign(new Error(`id «${config.id}» занят встроенным провайдером`), { status: 400 })
     if (!config.usageMode) {
       const adapter = this.#customAdapter(current.settings, config, input?.proxy)
       config.usageMode = (await detectCustomUsage(adapter, AbortSignal.timeout(10_000))).mode
@@ -172,11 +220,15 @@ export class GatewayService {
         id: adapter.id,
         label: adapter.label,
         loginKind: adapter.loginKind,
+        kind: adapter.kind || providerKind(adapter.id),
+        ...(adapter.alias ? { alias: true, aliasOf: adapter.parent?.id } : {}),
         ...(adapter.custom ? { custom: true, protocol: adapter.protocol } : {}),
         enabled: providerEnabled(state.settings, adapter.id),
-        clientId: adapter.id === 'antigravity' ? state.settings.antigravityClientId : undefined,
-        ...(adapter.id === 'grokbot' || adapter.id === 'cursor' ? { showAllModels: Boolean(state.settings.providerOptions?.[adapter.id]?.showAllModels) } : {}),
+        clientId: providerKind(adapter.id) === 'antigravity' ? state.settings.antigravityClientId : undefined,
+        ...(isCursorLoginId(adapter.id) || providerKind(adapter.id) === 'grokbot' || isCursorApiId(adapter.id) ? { showAllModels: Boolean(state.settings.providerOptions?.[isCursorApiId(adapter.id) ? adapter.parent.id : adapter.id]?.showAllModels) } : {}),
         ...(hasManualSubscriptionDate(adapter.id) ? { subscriptionDate: manualSubscriptionDate(state, adapter.id) } : {}),
+        suffix: adapter.id === providerKind(adapter.id) || isCursorApiId(adapter.id) ? '' : String(adapter.id).slice(providerKind(adapter.id).length),
+        nextSuffix: nextSuffix(providerKind(adapter.id), kindInstanceIds(state, providerKind(adapter.id))),
         accounts,
       })
     }
@@ -250,14 +302,14 @@ export class GatewayService {
 
   async setProviderOptions(providerId, options) {
     const adapter = this.registry.get(providerId)
-    if (adapter.id === 'qwen-code' && options && ('chatAccessToken' in options || 'chatDeviceId' in options || 'chatExpiresAt' in options)) {
+    if (providerKind(adapter.id) === 'qwen-code' && options && ('chatAccessToken' in options || 'chatDeviceId' in options || 'chatExpiresAt' in options)) {
       if (typeof adapter.setChatSession !== 'function') throw Object.assign(new Error('Qwen Code не поддерживает chat-сессию'), { status: 400 })
       const result = await adapter.setChatSession(options.accountKey, {
         accessToken: options.chatAccessToken,
         deviceId: options.chatDeviceId,
         expiresAt: options.chatExpiresAt,
       })
-      this.usageCache.delete('qwen-code')
+      this.usageCache.delete(providerId)
       return { id: providerId, chatSession: result }
     }
     if (hasManualSubscriptionDate(adapter.id)) {
@@ -278,15 +330,20 @@ export class GatewayService {
       })
       return { id: providerId, subscriptionDate }
     }
-    if ((adapter.id !== 'grokbot' && adapter.id !== 'cursor') || typeof options?.showAllModels !== 'boolean') {
+    const showAllId = isCursorApiId(adapter.id) ? adapter.parent.id : adapter.id
+    if ((!isCursorLoginId(showAllId) && providerKind(showAllId) !== 'grokbot') || typeof options?.showAllModels !== 'boolean') {
       throw Object.assign(new Error('Неизвестная настройка провайдера'), { status: 400 })
     }
     await this.store.update((state) => {
       state.settings.providerOptions ??= {}
-      state.settings.providerOptions[adapter.id] = { ...state.settings.providerOptions[adapter.id], showAllModels: options.showAllModels }
-      if (!options.showAllModels) delete state.settings.enabledModels?.[adapter.id]
+      state.settings.providerOptions[showAllId] = { ...state.settings.providerOptions[showAllId], showAllModels: options.showAllModels }
+      if (!options.showAllModels) {
+        delete state.settings.enabledModels?.[showAllId]
+        if (isCursorLoginId(showAllId)) delete state.settings.enabledModels?.[cursorApiId(showAllId)]
+      }
     })
-    this.modelCache.delete(`${providerId}:chat`)
+    this.modelCache.delete(`${showAllId}:chat`)
+    if (isCursorLoginId(showAllId)) this.modelCache.delete(`${cursorApiId(showAllId)}:chat`)
     return { id: providerId, showAllModels: options.showAllModels }
   }
 
@@ -310,14 +367,17 @@ export class GatewayService {
   }
 
   /** @param {string} provider @param {any} input */
-  beginLogin(provider, input) {
-    return this.registry.get(provider).beginLogin(input ?? {})
+  async beginLogin(provider, input = {}) {
+    const id = await this.#loginTarget(provider, input)
+    const result = await this.registry.get(id).beginLogin(input ?? {})
+    return { ...result, providerId: id }
   }
 
   /** @param {string} provider @param {any} input */
   async completeLogin(provider, input) {
     const account = await this.registry.get(provider).completeLogin(input ?? {})
     this.#clearProviderCache(provider)
+    if (isCursorLoginId(provider)) this.#clearProviderCache(cursorApiId(provider))
     return account
   }
 
@@ -328,14 +388,71 @@ export class GatewayService {
   }
 
   /** @param {string} provider */
-  cancelLogin(provider) {
+  async cancelLogin(provider) {
     this.registry.get(provider).cancelLogin()
+    const kind = providerKind(provider)
+    if (provider !== kind && PROVIDER_IDS.includes(kind)) {
+      const left = await this.registry.get(provider).listAccounts().catch(() => [])
+      if (!left.length) {
+        await this.store.update((state) => {
+          state.settings.providerInstances = (state.settings.providerInstances ?? []).filter((item) => item.id !== provider)
+        })
+        await this.reloadInstances()
+      }
+    }
+  }
+
+  async #loginTarget(provider, input = {}) {
+    const adapter = (() => { try { return this.registry.get(provider) } catch { return undefined } })()
+    if (adapter?.alias) throw Object.assign(new Error(`${adapter.label}: вход общий с карточкой Cursor`), { status: 400 })
+    const suffix = assertSuffix(input?.suffix)
+    const kind = PROVIDER_IDS.includes(provider) ? provider : providerKind(provider)
+    if (!suffix) {
+      if (!adapter && PROVIDER_IDS.includes(provider)) return provider
+      if (!adapter) throw Object.assign(new Error(`Unknown provider: ${provider}`), { status: 404 })
+      return provider
+    }
+    if (!PROVIDER_IDS.includes(kind)) throw Object.assign(new Error('Суффикс можно задать только встроенному провайдеру'), { status: 400 })
+    const id = instanceId(kind, suffix)
+    if (id.length > 32) throw Object.assign(new Error('Слишком длинный id провайдера'), { status: 400 })
+    if (id === kind) return kind
+    await this.store.update((state) => {
+      const list = [...(state.settings.providerInstances ?? [])]
+      if (!list.some((item) => item.id === id)) list.push({ id, kind, suffix })
+      state.settings.providerInstances = list
+    })
+    await this.reloadInstances()
+    return id
+  }
+
+  async #resolveChatRoute(publicModel) {
+    const route = this.registry.resolve(publicModel)
+    if (!isCursorLoginId(route.adapter.id)) return route
+    const own = await this.#cachedModels(route.adapter.id, 'chat').catch(() => [])
+    if (own.some((model) => model.id === route.model)) return route
+    const apiId = cursorApiId(route.adapter.id)
+    if (!apiId) return route
+    const apiModels = await this.#cachedModels(apiId, 'chat').catch(() => [])
+    if (!apiModels.some((model) => model.id === route.model)) return route
+    return { adapter: this.registry.get(apiId), model: route.model, publicModel: `${apiId}/${route.model}` }
   }
 
   /** @param {string} provider @param {string} key */
   async removeAccount(provider, key) {
     await this.registry.get(provider).removeAccount(key)
     this.#clearProviderCache(provider)
+    if (isCursorLoginId(provider)) this.#clearProviderCache(cursorApiId(provider))
+    const kind = providerKind(provider)
+    if (provider !== kind && PROVIDER_IDS.includes(kind)) {
+      const left = await this.registry.get(provider).listAccounts().catch(() => [])
+      if (!left.length) {
+        await this.store.update((state) => {
+          state.settings.providerInstances = (state.settings.providerInstances ?? []).filter((item) => item.id !== provider)
+          delete state.accounts[provider]
+        })
+        await this.reloadInstances()
+      }
+    }
   }
 
   /** @param {string} provider @param {string} key */
@@ -653,7 +770,7 @@ export class GatewayService {
   async #route(request) {
     assertKeyModel(request.allowedModels, request.model)
     if (!request.model.startsWith('pool/')) {
-      const route = this.registry.resolve(request.model)
+      const route = await this.#resolveChatRoute(request.model)
       const settings = (await this.store.read()).settings
       if (!providerEnabled(settings, route.adapter.id)) {
         throw Object.assign(new Error(`Провайдер «${route.adapter.label}» отключён`), { status: 404, code: 'provider_disabled' })
@@ -951,7 +1068,8 @@ function validSubscriptionDate(value) {
 }
 
 function hasManualSubscriptionDate(providerId) {
-  return providerId === 'codex' || providerId === 'qwen-code'
+  const kind = providerKind(providerId)
+  return kind === 'codex' || kind === 'qwen-code'
 }
 
 function manualSubscriptionDate(state, providerId) {
@@ -963,7 +1081,13 @@ function manualSubscriptionDate(state, providerId) {
 
 function providerEnabled(settings, providerId) {
   const custom = (settings?.customProviders ?? []).find((item) => item.id === providerId)
-  return custom?.enabled !== false && !(settings?.disabledProviders ?? []).includes(providerId)
+  const disabled = settings?.disabledProviders ?? []
+  if (custom?.enabled === false || disabled.includes(providerId)) return false
+  if (isCursorApiId(providerId)) {
+    const parent = providerId === 'cursor_api' ? 'cursor' : `cursor${providerId.slice('cursor_api'.length)}`
+    if (disabled.includes(parent)) return false
+  }
+  return true
 }
 
 function loggedRequests(state) {

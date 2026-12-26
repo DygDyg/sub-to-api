@@ -39,6 +39,13 @@
     .side-limit[data-id="cursor"] { --dot: #111; }
     .side-limit[data-id="copilot"] { --dot: #1f6feb; }
     .side-limit[data-id="antigravity"] { --dot: #4285f4; }
+    .side-limit[data-kind="codex"] { --dot: #10a37f; }
+    .side-limit[data-kind="claude"] { --dot: #d97757; }
+    .side-limit[data-kind="grok"] { --dot: var(--bs-body-color); }
+    .side-limit[data-kind="grokbot"] { --dot: #111; }
+    .side-limit[data-kind="cursor"] { --dot: #111; }
+    .side-limit[data-kind="copilot"] { --dot: #1f6feb; }
+    .side-limit[data-kind="antigravity"] { --dot: #4285f4; }
     .side-limit-name { display: flex; align-items: center; gap: .4rem; min-width: 0; font-size: .8rem; font-weight: 600; }
     .side-limit-name::before { display: none; }
     .side-limit-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -74,6 +81,13 @@
     .provider[data-id="cursor"] { --dot: #111; }
     .provider[data-id="copilot"] { --dot: #1f6feb; }
     .provider[data-id="antigravity"] { --dot: #4285f4; }
+    .provider[data-kind="codex"] { --dot: #10a37f; }
+    .provider[data-kind="claude"] { --dot: #d97757; }
+    .provider[data-kind="grok"] { --dot: var(--bs-body-color); }
+    .provider[data-kind="grokbot"] { --dot: #111; }
+    .provider[data-kind="cursor"] { --dot: #111; }
+    .provider[data-kind="copilot"] { --dot: #1f6feb; }
+    .provider[data-kind="antigravity"] { --dot: #4285f4; }
     .provider.provider-disabled > summary h3, .provider.provider-disabled > .card-body { opacity: .55; }
     .provider > summary h3::before { display: none; }
     /* Логотип всегда равен текущему размеру текста: без крупных значков в таблицах и мелких — в заголовках. */
@@ -265,6 +279,11 @@
               <div id="connect-list" class="vstack gap-2"></div>
               <p id="connect-status" class="error small mb-0"></p>
               <div id="connect-form" hidden class="vstack gap-2">
+                <div id="connect-suffix-wrap" hidden>
+                  <label class="form-label" for="connect-suffix">Суффикс</label>
+                  <input id="connect-suffix" class="form-control" name="suffix" placeholder="2" spellcheck="false" autocomplete="off">
+                  <p class="text-body-secondary small mb-0" id="connect-suffix-hint">Добавляется к id провайдера и к ссылкам на модели.</p>
+                </div>
                 <input class="form-control" name="clientId" placeholder="Google OAuth client ID">
                 <input class="form-control" name="callback" placeholder="Callback URL или код">
                 <p class="text-body-secondary small mb-0" data-instructions></p>

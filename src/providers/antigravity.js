@@ -2,7 +2,7 @@ import { SessionProvider } from './session-provider.js'
 import { providerError } from '../auth/oauth.js'
 
 export class AntigravityProvider extends SessionProvider {
-  constructor(store) { super(store, 'antigravity', 'Google Antigravity') }
+  constructor(store, options = {}) { super(store, options.id || 'antigravity', options.label || 'Google Antigravity'); this.kind = 'antigravity' }
 
   async beginLogin(input = {}) {
     const saved = (await this.store.read()).settings.antigravityClientId

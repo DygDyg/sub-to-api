@@ -1,4 +1,5 @@
-import { PROVIDER_IDS, PROVIDER_LABELS } from '../providers/types.js'
+import { PROVIDER_LABELS } from '../providers/types.js'
+import { instanceLabel, providerKind } from '../providers/instances.js'
 
 export class ProviderRegistry {
   /** @param {import('../providers/types.js').ProviderAdapter[]} adapters */
@@ -8,13 +9,18 @@ export class ProviderRegistry {
     this.custom = new Map()
   }
 
+  /** @param {import('../providers/types.js').ProviderAdapter[]} adapters */
+  setBuiltins(adapters) {
+    this.adapters = new Map(adapters.map((adapter) => [adapter.id, adapter]))
+  }
+
   /** Заменяет набор своих API-провайдеров. @param {any[]} adapters */
   setCustom(adapters) {
     this.custom = new Map(adapters.filter((adapter) => !this.adapters.has(adapter.id)).map((adapter) => [adapter.id, adapter]))
   }
 
   list() {
-    return [...PROVIDER_IDS.map((id) => this.adapters.get(id)).filter(Boolean), ...this.custom.values()]
+    return [...this.adapters.values(), ...this.custom.values()]
   }
 
   /** Встроенные и свои провайдеры: id и название (для настроек прокси). */
@@ -37,6 +43,6 @@ export class ProviderRegistry {
   }
 
   label(id) {
-    return PROVIDER_LABELS[id] ?? this.custom.get(id)?.label ?? id
+    return this.adapters.get(id)?.label ?? PROVIDER_LABELS[id] ?? instanceLabel(providerKind(id), id) ?? this.custom.get(id)?.label ?? id
   }
 }

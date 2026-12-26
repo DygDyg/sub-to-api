@@ -11,7 +11,7 @@ const PAYMENT_NOTICE_MS = 10 * 60_000
 export class GrokProvider extends SessionProvider {
   #paymentBlocks = new Map()
 
-  constructor(store) { super(store, 'grok', 'Grok') }
+  constructor(store, options = {}) { super(store, options.id || 'grok', options.label || 'Grok'); this.kind = 'grok' }
 
   async removeAccount(key) {
     await super.removeAccount(key)

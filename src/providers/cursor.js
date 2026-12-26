@@ -15,7 +15,7 @@ const FALLBACK_VERSION = '3.35.11'
 export class CursorProvider extends SessionProvider {
   #attempt
 
-  constructor(store) { super(store, 'cursor', 'Cursor') }
+  constructor(store, options = {}) { super(store, options.id || 'cursor', options.label || 'Cursor'); this.kind = 'cursor' }
 
   async beginLogin() {
     this.cancelLogin()
@@ -65,10 +65,7 @@ export class CursorProvider extends SessionProvider {
     const session = { ...draft, account: profile.email || subject(accessToken) || 'cursor', plan: profile.plan }
     const key = session.account
     await this.store.update((state) => {
-      const bucket = state.accounts.cursor ?? { default: key, accounts: {} }
-      bucket.accounts[key] = { ...session, accountKey: key }
-      bucket.default ??= key
-      state.accounts.cursor = bucket
+      state.accounts[this.id] = { default: key, accounts: { [key]: { ...session, accountKey: key } } }
     })
     return { key, label: session.account, plan: session.plan, expiresAt: session.expiresAt, isDefault: true }
   }
@@ -104,15 +101,15 @@ export class CursorProvider extends SessionProvider {
     }
   }
 
-  async listModels(_account, signal) {
+  async listModels(_account, signal, pool = 'auto') {
     const session = await this.session().catch(() => undefined)
     if (!session) return []
-    const showAll = Boolean((await this.store.read()).settings?.providerOptions?.cursor?.showAllModels)
+    const showAll = Boolean((await this.store.read()).settings?.providerOptions?.[this.id]?.showAllModels)
     const models = await this.#models(session, signal, showAll).catch(() => [])
-    return models.map(publicCursorModel)
+    return models.filter((model) => cursorQuotaPool(model) === pool).map(publicCursorModel)
   }
 
-  async usage(_account, signal) {
+  async usage(_account, signal, pool) {
     const session = await this.session().catch(() => undefined)
     if (!session) return { supported: false, windows: [], fetchedAt: Date.now() }
     const [period, plan] = await Promise.all([
@@ -120,7 +117,10 @@ export class CursorProvider extends SessionProvider {
       this.#json(session, '/aiserver.v1.DashboardService/GetPlanInfo', {}, signal).catch(() => undefined),
     ])
     if (!period.ok) return { supported: true, windows: [], error: `HTTP ${period.status}`, fetchedAt: Date.now() }
-    return parseCursorUsage(period.payload, plan?.payload)
+    const snapshot = parseCursorUsage(period.payload, plan?.payload)
+    if (pool === 'api') return { ...snapshot, windows: snapshot.windows.filter((window) => window.scope === 'API' || !window.scope) }
+    if (pool === 'auto') return snapshot
+    return snapshot
   }
 
   async *streamWithSession(request, session) {
@@ -320,6 +320,8 @@ export function parseCursorModels(payload) {
         supportsImages: Boolean(model.supportsImages ?? model.supports_images),
         defaultOn: Boolean(model.defaultOn ?? model.default_on),
         visibleInRoutedModelView: Boolean(model.visibleInRoutedModelView ?? model.visible_in_routed_model_view),
+        vendorId: model.vendor?.id || model.vendor_id || '',
+        vendorName: model.vendorName || model.vendor_name || model.vendor?.displayName || '',
         ...(effort.values.length ? { efforts: effort.values, effortId: effort.id } : {}),
         ...(model.variants?.length ? { variants: model.variants } : {}),
       }]
@@ -416,8 +418,16 @@ function effortParam(model) {
   return { id: effort?.id || 'reasoning_effort', values: values.map((item) => item.value).filter(Boolean) }
 }
 
+export function cursorQuotaPool(model) {
+  const id = String(model?.id ?? '')
+  const vendor = String(model?.vendorId || model?.vendorName || '').toLowerCase()
+  if (id === 'default' || vendor === 'model_vendor_id_cursor' || vendor === 'cursor') return 'auto'
+  if (!vendor && /^(grok-|composer-|cursor-grok-|cursor-composer-)/.test(id)) return 'auto'
+  return 'api'
+}
+
 function publicCursorModel(model) {
-  const { defaultOn, visibleInRoutedModelView, variants, effortId, ...rest } = model
+  const { defaultOn, visibleInRoutedModelView, variants, effortId, vendorId, vendorName, ...rest } = model
   return rest
 }
 

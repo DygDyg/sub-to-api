@@ -11,14 +11,8 @@ import { ProviderRegistry } from './gateway/registry.js'
 import { GatewayService } from './gateway/service.js'
 import { createAppServer } from './http/server.js'
 import { Updater } from './update.js'
-import { CodexProvider } from './providers/codex.js'
-import { ClaudeProvider } from './providers/claude.js'
-import { GrokProvider } from './providers/grok.js'
-import { GrokBotProvider } from './providers/grokbot.js'
-import { CursorProvider } from './providers/cursor.js'
-import { CopilotProvider } from './providers/copilot.js'
-import { AntigravityProvider } from './providers/antigravity.js'
-import { QwenCodeProvider } from './providers/qwen-code.js'
+import { PROVIDER_IDS } from './providers/types.js'
+import { createBuiltinProvider } from './providers/factory.js'
 
 // Параметры запуска:
 //   --console  показать окно консоли с логом (портативная сборка собрана без консоли)
@@ -41,17 +35,9 @@ async function main() {
   const settingsExposure = settingsExposureOf(state.settings)
   const host = process.env.SUB_TO_API_HOST || hostFor(widerExposure(exposure, settingsExposure))
   const configuredPort = Number(process.env.SUB_TO_API_PORT || state.settings.port || 8787)
-  const registry = new ProviderRegistry([
-    new CodexProvider(store),
-    new ClaudeProvider(store),
-    new GrokProvider(store),
-    new GrokBotProvider(store),
-    new CursorProvider(store),
-    new CopilotProvider(store),
-    new AntigravityProvider(store),
-    new QwenCodeProvider(store),
-  ])
+  const registry = new ProviderRegistry(PROVIDER_IDS.map((id) => createBuiltinProvider(store, id)))
   const service = new GatewayService(store, registry)
+  await service.reloadInstances()
   await service.reloadCustom()
   const runtime = {
     host,

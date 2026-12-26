@@ -6,7 +6,7 @@ const CLIENT_ID = 'Iv1.b507a08c87ecfe98'
 export class CopilotProvider {
   loginKind = 'device'
   #attempt
-  constructor(store) { this.store = store; this.id = 'copilot'; this.label = 'GitHub Copilot'; this.fetch = createProviderFetch(store, 'copilot') }
+  constructor(store, options = {}) { this.store = store; this.id = options.id || 'copilot'; this.label = options.label || 'GitHub Copilot'; this.kind = 'copilot'; this.fetch = createProviderFetch(store, this.id) }
 
   async beginLogin() {
     const response = await this.fetch('https://github.com/login/device/code', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: CLIENT_ID, scope: 'read:user' }) })
@@ -51,7 +51,7 @@ export class CopilotProvider {
   }
 
   async #session() {
-    const bucket = (await this.store.read()).accounts.copilot
+    const bucket = (await this.store.read()).accounts[this.id]
     const session = bucket?.accounts[bucket.default]
     if (!session) throw Object.assign(new Error('GitHub Copilot не подключён'), { status: 401, code: 'not_authenticated' })
     if (session.expiresAt - Date.now() > 5 * 60_000) return session
@@ -59,7 +59,7 @@ export class CopilotProvider {
     if (!response.ok) throw await providerError(response, 'Copilot token')
     const wire = await response.json()
     const refreshed = { ...session, accessToken: wire.token, expiresAt: (wire.expires_at ?? Date.now() / 1000 + 1500) * 1000 }
-    await this.store.update((state) => { state.accounts.copilot.accounts[bucket.default] = refreshed })
+    await this.store.update((state) => { state.accounts[this.id].accounts[bucket.default] = refreshed })
     return refreshed
   }
 
@@ -70,7 +70,7 @@ export class CopilotProvider {
     const profile = await this.fetch('https://api.github.com/user', { headers: { authorization: `Bearer ${githubToken}`, accept: 'application/json', 'user-agent': 'SubToAPI' } }).then((response) => response.ok ? response.json() : {}).catch(() => ({}))
     const key = profile.login || 'copilot'
     const session = { accessToken: wire.token, refreshToken: githubToken, expiresAt: wire.expires_at * 1000, account: profile.login }
-    await this.store.update((state) => { state.accounts.copilot = { default: key, accounts: { ...(state.accounts.copilot?.accounts ?? {}), [key]: session } } })
+    await this.store.update((state) => { state.accounts[this.id] = { default: key, accounts: { [key]: session } } })
     this.#attempt = undefined
     return { key, label: profile.login, isDefault: true, expiresAt: session.expiresAt }
   }

@@ -36,7 +36,7 @@ function headers(session) {
 
 export class ClaudeProvider extends SessionProvider {
   #refreshes = new Map()
-  constructor(store, options = {}) { super(store, 'claude', 'Claude'); this.fetch = options.fetch ?? options.fetchFn ?? this.fetch }
+  constructor(store, options = {}) { super(store, options.id || 'claude', options.label || 'Claude'); this.kind = 'claude'; this.fetch = options.fetch ?? options.fetchFn ?? this.fetch }
   oauthSpec() {
     return { callbackPath: '/callback', ports: [0], host: 'localhost', buildAuthorizeUrl({ redirectUri, state, pkce }) {
       return `https://claude.ai/oauth/authorize?${new URLSearchParams({ code: 'true', client_id: CLIENT_ID, response_type: 'code', redirect_uri: redirectUri, scope: SCOPE, code_challenge: pkce.challenge, code_challenge_method: 'S256', state })}`
@@ -68,7 +68,7 @@ export class ClaudeProvider extends SessionProvider {
     return normalize(await response.json(), session)
   }
   async session(accountKey, force = false, rejectedToken) {
-    const bucket = (await this.store.read()).accounts.claude
+    const bucket = (await this.store.read()).accounts[this.id]
     const key = accountKey ?? bucket?.default
     const session = bucket?.accounts[key]
     if (!session) throw failure('Claude не подключён', 401, 'not_authenticated')
@@ -77,8 +77,8 @@ export class ClaudeProvider extends SessionProvider {
     const pending = (async () => {
       const next = await this.refresh(session)
       await this.store.update(state => {
-        const current = state.accounts.claude?.accounts[key]
-        if (current && current.refreshToken === session.refreshToken) state.accounts.claude.accounts[key] = { ...next, accountKey: key }
+        const current = state.accounts[this.id]?.accounts[key]
+        if (current && current.refreshToken === session.refreshToken) state.accounts[this.id].accounts[key] = { ...next, accountKey: key }
       })
       return { ...next, accountKey: key }
     })()

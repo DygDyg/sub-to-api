@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { CursorProvider, cursorLoginUrl, parseCursorModels, parseCursorUsage } from '../src/providers/cursor.js'
+import { CursorProvider, cursorLoginUrl, cursorQuotaPool, parseCursorModels, parseCursorUsage } from '../src/providers/cursor.js'
+import { CursorApiProvider } from '../src/providers/cursor-api.js'
 import { agentRunPayload, connectJsonFrame, eventsFromAgent, execClientReply, interactionClientReply, resolveCursorEffort, resolveCursorModel, splitAgentTurns } from '../src/providers/cursor-agent.js'
 import { createDpopKey, dpopHtu, dpopThumbprint, signDpopProof } from '../src/providers/cursor-dpop.js'
 import { loginChallenge } from '../src/providers/grokbot-connect.js'
@@ -194,18 +195,31 @@ test('Cursor catalog stays short until showAllModels is on', async () => {
     const models = body.useModelParameters
       ? [
         { name: 'default', defaultOn: true, supportsImages: true },
+        { name: 'composer-2.5', defaultOn: true, vendor: { id: 'MODEL_VENDOR_ID_CURSOR' }, vendorName: 'cursor' },
+        { name: 'claude-opus-5-5', defaultOn: true, vendor: { id: 'MODEL_VENDOR_ID_ANTHROPIC' }, vendorName: 'anthropic' },
         { name: 'hidden-variant', defaultOn: false },
       ]
       : [
         { name: 'default', defaultOn: true, supportsImages: true },
+        { name: 'composer-2.5', vendorName: 'cursor' },
+        { name: 'claude-opus-5-5', vendorName: 'anthropic' },
         { name: 'hidden-variant' },
         { name: 'grok-4.7-high' },
       ]
     return { ok: true, json: async () => ({ models }) }
   }
-  assert.deepEqual((await provider.listModels()).map((model) => model.id), ['default'])
+  const api = new CursorApiProvider(provider)
+  assert.deepEqual((await provider.listModels()).map((model) => model.id), ['default', 'composer-2.5'])
+  assert.deepEqual((await api.listModels()).map((model) => model.id), ['claude-opus-5-5'])
   state.settings.providerOptions.cursor.showAllModels = true
-  assert.deepEqual((await provider.listModels()).map((model) => model.id), ['default', 'hidden-variant', 'grok-4.7-high'])
+  assert.deepEqual((await provider.listModels()).map((model) => model.id), ['default', 'composer-2.5', 'grok-4.7-high'])
+  assert.deepEqual((await api.listModels()).map((model) => model.id), ['claude-opus-5-5', 'hidden-variant'])
+})
+
+test('Cursor models split Auto and API quota pools', () => {
+  assert.equal(cursorQuotaPool({ id: 'default' }), 'auto')
+  assert.equal(cursorQuotaPool({ id: 'grok-4.7', vendorId: 'MODEL_VENDOR_ID_CURSOR' }), 'auto')
+  assert.equal(cursorQuotaPool({ id: 'claude-opus-5-5', vendorName: 'anthropic' }), 'api')
 })
 
 test('AgentService frames become reasoning, text, usage, and a tool call', () => {

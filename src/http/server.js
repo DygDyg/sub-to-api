@@ -279,7 +279,7 @@ async function handleAdmin(service, store, runtime, hooks, url, request, respons
   if (complete && request.method === 'POST') return send(response, 200, await service.completeLogin(complete[1], await readJson(request)))
   const cancel = /^\/api\/providers\/([a-z0-9_-]+)\/cancel$/.exec(url.pathname)
   if (cancel && request.method === 'POST') {
-    service.cancelLogin(cancel[1])
+    await service.cancelLogin(cancel[1])
     return send(response, 200, { ok: true })
   }
   const account = /^\/api\/providers\/([a-z0-9_-]+)\/accounts\/([^/]+)$/.exec(url.pathname)

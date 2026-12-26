@@ -26,7 +26,7 @@ export class GrokBotProvider extends SessionProvider {
   #directModels = []
   #probed = false
 
-  constructor(store) { super(store, 'grokbot', 'Grok Bot') }
+  constructor(store, options = {}) { super(store, options.id || 'grokbot', options.label || 'Grok Bot'); this.kind = 'grokbot' }
 
   async beginLogin() {
     this.cancelLogin()
@@ -67,10 +67,7 @@ export class GrokBotProvider extends SessionProvider {
     const session = { ...draft, account: profile.email || subject(accessToken) || 'grokbot', plan: profile.plan }
     const key = session.account
     await this.store.update((state) => {
-      const bucket = state.accounts.grokbot ?? { default: key, accounts: {} }
-      bucket.accounts[key] = { ...session, accountKey: key }
-      bucket.default ??= key
-      state.accounts.grokbot = bucket
+      state.accounts[this.id] = { default: key, accounts: { [key]: { ...session, accountKey: key } } }
     })
     return { key, label: session.account, plan: session.plan, expiresAt: session.expiresAt, isDefault: true }
   }
@@ -102,7 +99,7 @@ export class GrokBotProvider extends SessionProvider {
     if (!session) return []
     const bridge = await this.#inferenceBridge(signal)
     if (bridge) await this.#probeDirect(session, bridge, signal).catch(() => undefined)
-    const showAll = bridge ? await showAllModels(this.store) : false
+    const showAll = bridge ? await showAllModels(this.store, this.id) : false
     const remote = showAll ? await this.#models(session, signal).catch(() => []) : []
     return visibleGrokBotModels(remote, showAll, this.#directModels)
   }
@@ -246,7 +243,7 @@ export class GrokBotProvider extends SessionProvider {
     if (session.agentId === agentId) return
     session.agentId = agentId
     await this.store.update((state) => {
-      const account = state.accounts.grokbot?.accounts[session.accountKey]
+      const account = state.accounts[this.id]?.accounts[session.accountKey]
       if (account) account.agentId = agentId
     })
   }
@@ -254,7 +251,7 @@ export class GrokBotProvider extends SessionProvider {
   async #rememberSession(session, cacheKey, sessionId) {
     session.agentSessions = { ...session.agentSessions, [cacheKey]: sessionId }
     await this.store.update((state) => {
-      const account = state.accounts.grokbot?.accounts[session.accountKey]
+      const account = state.accounts[this.id]?.accounts[session.accountKey]
       if (account) account.agentSessions = { ...account.agentSessions, [cacheKey]: sessionId }
     })
   }
@@ -411,8 +408,8 @@ export function visibleGrokBotModels(remote, showAll, direct = []) {
   return [...models, ...remote.filter((model) => model.id && !known.has(model.id))]
 }
 
-async function showAllModels(store) {
-  return Boolean((await store.read()).settings.providerOptions?.grokbot?.showAllModels)
+async function showAllModels(store, id = 'grokbot') {
+  return Boolean((await store.read()).settings.providerOptions?.[id]?.showAllModels)
 }
 
 function inferenceHeaders(session, token) {

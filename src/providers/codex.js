@@ -8,7 +8,7 @@ const TOKEN_URL = 'https://auth.openai.com/oauth/token'
 
 export class CodexProvider extends SessionProvider {
   /** @param {import('../storage/store.js').Store} store @param {{ versions?: CodexVersions }} [options] */
-  constructor(store, options = {}) { super(store, 'codex', 'ChatGPT / Codex'); this.versions = options.versions ?? new CodexVersions() }
+  constructor(store, options = {}) { super(store, options.id || 'codex', options.label || 'ChatGPT / Codex'); this.kind = 'codex'; this.versions = options.versions ?? new CodexVersions() }
 
   oauthSpec() {
     return {
@@ -43,7 +43,8 @@ export class CodexProvider extends SessionProvider {
   }
 
   async clientVersion() {
-    const saved = (await this.store.read()).settings.providerOptions?.codex?.clientVersion
+    const options = (await this.store.read()).settings.providerOptions
+    const saved = options?.[this.id]?.clientVersion || options?.codex?.clientVersion
     return resolveCodexVersion(saved, await this.versions.list().catch(() => []))
   }
 

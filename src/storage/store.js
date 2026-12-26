@@ -44,6 +44,7 @@ export const EMPTY = {
     proxy: { enabled: false, url: '' },
     providerProxies: {},
     customProviders: [],
+    providerInstances: [],
   },
   accounts: {},
   requests: [],
@@ -79,6 +80,9 @@ export class Store {
         : {}
       settings.customProviders = Array.isArray(parsed.settings?.customProviders)
         ? parsed.settings.customProviders.filter((item) => item && typeof item === 'object' && typeof item.id === 'string')
+        : []
+      settings.providerInstances = Array.isArray(parsed.settings?.providerInstances)
+        ? parsed.settings.providerInstances.filter((item) => item && typeof item === 'object' && typeof item.id === 'string' && typeof item.kind === 'string')
         : []
       if (parsed.settings?.settingsExposure === undefined && parsed.settings?.remoteSettings) settings.settingsExposure = 'lan'
       if (parsed.settings?.apiKeyScope === undefined) settings.apiKeyScope = parsed.settings?.authMode === 'optional' ? 'none' : 'localhost'

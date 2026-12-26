@@ -6,7 +6,7 @@ import { customUsage, customUsageMode } from './custom-usage.js'
 
 export const CUSTOM_PROTOCOLS = ['openai', 'anthropic']
 export const CUSTOM_ID = /^[a-z0-9][a-z0-9_-]{1,31}$/
-const RESERVED = new Set([...PROVIDER_IDS, 'pool', 'api', 'v1'])
+const RESERVED = new Set([...PROVIDER_IDS, 'cursor_api', 'pool', 'api', 'v1'])
 const ANTHROPIC_VERSION = '2023-06-01'
 
 function invalid(message) {
