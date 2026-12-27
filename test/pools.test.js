@@ -38,6 +38,9 @@ test('pool name and members are validated', () => {
   assert.equal(smart.classifier, 'auto')
   assert.equal(normalizePool({ id: 'smart', strategy: 'by-complexity', members: ['grok/a', 'codex/b'] }).classifier, 'heuristic')
   assert.equal(normalizePool({ id: 'smart', strategy: 'most-remaining', members: ['grok/a', 'codex/b'] }).classifier, undefined)
+  assert.equal(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'], ignoreLimit: true }).ignoreLimit, true)
+  assert.equal(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'] }).ignoreLimit, undefined)
+  assert.equal(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'], ignoreLimit: 'yes' }).ignoreLimit, undefined)
 })
 
 test('heuristic scores short chatter low and architecture high', () => {

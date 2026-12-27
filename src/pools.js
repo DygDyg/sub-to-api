@@ -8,9 +8,10 @@ export function normalizePool(input) {
   const strategy = STRATEGIES.includes(input?.strategy) ? input.strategy : 'most-remaining'
   const members = [...new Set((Array.isArray(input?.members) ? input.members : []).map(String))].filter((member) => /^[a-z0-9_-]+\/\S+$/.test(member))
   if (members.length < 2) throw Object.assign(new Error('В пуле нужны хотя бы две модели вида provider/model'), { status: 400 })
-  if (strategy !== 'by-complexity') return { id, strategy, members }
+  const ignoreLimit = input?.ignoreLimit === true
+  if (strategy !== 'by-complexity') return ignoreLimit ? { id, strategy, members, ignoreLimit } : { id, strategy, members }
   const classifier = CLASSIFIERS.includes(input?.classifier) ? input.classifier : 'heuristic'
-  return { id, strategy, members, classifier }
+  return ignoreLimit ? { id, strategy, members, classifier, ignoreLimit } : { id, strategy, members, classifier }
 }
 
 /** @param {{supported?: boolean, windows?: {usedPercent?: number}[]}} [snapshot] */

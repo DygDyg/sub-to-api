@@ -1694,6 +1694,7 @@ function openPoolDialog(pool) {
   form.elements.id.value = pool?.id ?? ''
   const strategy = pool?.strategy === 'first-available' || pool?.strategy === 'by-complexity' ? pool.strategy : 'most-remaining'
   form.elements.strategy.value = strategy
+  form.elements.ignoreLimit.checked = pool?.ignoreLimit === true
   document.querySelector('#pool-classifier').dataset.value = pool?.classifier || ''
   document.querySelector('#pool-dialog-title').textContent = pool ? 'Редактировать пул' : 'Новый пул'
   document.querySelector('#pool-status').textContent = ''
@@ -1718,7 +1719,8 @@ async function loadPools() {
     card.className = 'card shadow-sm pool-card'
     const warn = pool.strategy === 'by-complexity' && !complexityEnabled() ? '<small class="d-block text-warning">Режим выбора по сложности выключен в настройках — пул работает по остатку лимита.</small>' : ''
     const via = pool.strategy === 'by-complexity' && pool.classifier ? ` · ${classifierName[pool.classifier] || pool.classifier}` : ''
-    card.innerHTML = `<div class="card-body d-flex justify-content-between align-items-start gap-3"><div class="min-w-0"><code>pool/${escape(pool.id)}</code><small class="d-block text-body-secondary">${escape(strategyName[pool.strategy] || pool.strategy)}${escape(via)} · ${pluralModels(pool.members.length)}</small>${warn}<ol class="small text-body-secondary mb-0 mt-2 ps-3">${pool.members.map((id) => `<li><span class="model-with-provider">${providerMark(providerOfModel(id))}<code>${escape(id)}</code></span>${pool.strategy === 'by-complexity' ? ` ${tierBadge(id)}` : ''}</li>`).join('')}</ol></div><div class="d-flex gap-2 flex-none"><button type="button" class="btn btn-outline-secondary btn-icon" data-edit title="Редактировать" aria-label="Редактировать">${poolIcons.pencil}</button><button type="button" class="btn btn-outline-secondary btn-sm" data-delete>Удалить</button></div></div>`
+    const ignore = pool.ignoreLimit ? ' · лимит по ошибке модели' : ''
+    card.innerHTML = `<div class="card-body d-flex justify-content-between align-items-start gap-3"><div class="min-w-0"><code>pool/${escape(pool.id)}</code><small class="d-block text-body-secondary">${escape(strategyName[pool.strategy] || pool.strategy)}${escape(via)}${escape(ignore)} · ${pluralModels(pool.members.length)}</small>${warn}<ol class="small text-body-secondary mb-0 mt-2 ps-3">${pool.members.map((id) => `<li><span class="model-with-provider">${providerMark(providerOfModel(id))}<code>${escape(id)}</code></span>${pool.strategy === 'by-complexity' ? ` ${tierBadge(id)}` : ''}</li>`).join('')}</ol></div><div class="d-flex gap-2 flex-none"><button type="button" class="btn btn-outline-secondary btn-icon" data-edit title="Редактировать" aria-label="Редактировать">${poolIcons.pencil}</button><button type="button" class="btn btn-outline-secondary btn-sm" data-delete>Удалить</button></div></div>`
     card.querySelector('[data-edit]').onclick = () => openPoolDialog(pool)
     card.querySelector('[data-delete]').onclick = async () => {
       await api(`/api/pools/${encodeURIComponent(pool.id)}`, { method: 'DELETE' })
@@ -1756,6 +1758,7 @@ document.querySelector('#pool-form').onsubmit = async (event) => {
       body: JSON.stringify({
         id: form.get('id'),
         strategy: form.get('strategy'),
+        ignoreLimit: form.get('ignoreLimit') === 'on',
         ...(form.get('strategy') === 'by-complexity' ? { classifier: form.get('classifier') } : {}),
         members: poolMembers,
       }),

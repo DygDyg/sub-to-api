@@ -789,10 +789,14 @@ export class GatewayService {
     const remaining = new Map()
     const windows = new Map()
     const tokens = estimateTokens(request)
+    const ignoreLimit = pool.ignoreLimit === true
     for (const member of pool.members) {
       const providerId = member.slice(0, member.indexOf('/'))
-      const snapshot = await Promise.resolve(this.usage(providerId)).catch(() => undefined)
-      remaining.set(member, remainingPercent(snapshot))
+      if (ignoreLimit) remaining.set(member, null)
+      else {
+        const snapshot = await Promise.resolve(this.usage(providerId)).catch(() => undefined)
+        remaining.set(member, remainingPercent(snapshot))
+      }
       const models = await this.#cachedModels(providerId, 'chat').catch(() => [])
       const info = models.find((model) => model.id === member.slice(providerId.length + 1))
       windows.set(member, Number(info?.contextWindow) || 0)
@@ -845,6 +849,7 @@ export class GatewayService {
     let members = fitting.filter((member) => member === chosen || open(member))
     if (!members.length) {
       members = fitting.filter((member) => {
+        if (ignoreLimit) return true
         const left = remaining.get(member)
         return left === null || left > 5
       })

@@ -141,6 +141,34 @@ test('pool routing works when usage is already cached as a snapshot', async () =
   assert.equal(events.at(-1)?.status, 401)
 })
 
+test('pool keeps a model at 0% quota when ignoreLimit is set', async () => {
+  const grok = new BaseProvider('grok', 'Grok')
+  const codex = new BaseProvider('codex', 'Codex')
+  grok.usage = async () => ({ supported: true, windows: [{ kind: 'other', usedPercent: 100 }], fetchedAt: 1 })
+  const seen = []
+  grok.stream = async function* () { seen.push('grok'); yield { type: 'text', text: 'grok' } }
+  codex.stream = async function* () { seen.push('codex'); yield { type: 'text', text: 'codex' } }
+  const pool = { id: 'p', strategy: 'first-available', members: ['grok/a', 'codex/b'] }
+  const service = new GatewayService({
+    read: async () => ({ pools: [pool], settings: {} }),
+    update: async () => {},
+  }, new ProviderRegistry([grok, codex]))
+  const run = async () => {
+    const out = []
+    for await (const event of service.stream({ model: 'pool/p', messages: [{ role: 'user', content: 'ping' }] })) out.push(event)
+    return out.find((event) => event.type === 'text')?.text
+  }
+  assert.equal(await run(), 'codex')
+  pool.ignoreLimit = true
+  assert.equal(await run(), 'grok')
+  grok.stream = async function* () {
+    seen.push('grok')
+    yield { type: 'error', text: 'usage limit reached', status: 429, code: 'rate_limit' }
+  }
+  assert.equal(await run(), 'codex')
+  assert.deepEqual(seen, ['codex', 'grok', 'grok', 'codex'])
+})
+
 test('pool skips a model whose window is smaller than the filled request', async () => {
   const small = new BaseProvider('grok', 'Grok')
   const wide = new BaseProvider('codex', 'Codex')
