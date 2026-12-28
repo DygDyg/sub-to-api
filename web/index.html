@@ -173,6 +173,48 @@
     .form-switch.switch-end { min-height: 0; padding-left: 0; }
     .form-switch.switch-end .form-check-input { float: none; margin-left: 0; }
     .error { color: var(--bs-danger); }
+    #tab-chat.active { display: flex; flex-direction: column; min-height: calc(100vh - 8.5rem); }
+    .chat-layout { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: .75rem; flex: 1; min-height: 0; }
+    .chat-list, .chat-main { min-width: 0; min-height: 0; }
+    .chat-list { display: flex; flex-direction: column; gap: .5rem; }
+    .chat-list-items { flex: 1; min-height: 8rem; overflow: auto; }
+    .chat-item { display: flex; align-items: flex-start; gap: .35rem; width: 100%; text-align: left; border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); background: var(--bs-body-bg); padding: .55rem .65rem; }
+    .chat-item + .chat-item { margin-top: .4rem; }
+    .chat-item.active { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+    .chat-item-copy { min-width: 0; flex: 1; }
+    .chat-item-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85rem; font-weight: 600; }
+    .chat-item-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .7rem; color: var(--bs-secondary-color); }
+    .chat-item-delete { flex: none; }
+    .chat-main { display: flex; flex-direction: column; gap: .65rem; }
+    .chat-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+    .chat-toolbar > div:first-child { flex: 1 1 18rem; min-width: 0; }
+    .chat-toolbar > .flex-grow-1 { flex: 1 1 14rem; }
+    .chat-log { flex: 1; min-height: 16rem; overflow: auto; padding: .85rem; border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); background: var(--bs-tertiary-bg); }
+    .chat-log:empty::before { content: "Выберите модель и напишите сообщение."; display: block; color: var(--bs-secondary-color); text-align: center; padding: 3rem 1rem; }
+    .chat-msg { max-width: 46rem; margin-bottom: .75rem; }
+    .chat-msg.user { margin-left: auto; }
+    .chat-msg-bubble { padding: .65rem .8rem; border-radius: .75rem; background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .chat-msg.user .chat-msg-bubble { background: var(--bs-primary); color: #fff; border-color: transparent; }
+    .chat-msg.assistant .chat-msg-bubble { background: var(--bs-body-bg); }
+    .chat-msg.error .chat-msg-bubble { background: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); border-color: var(--bs-danger-border-subtle); }
+    .chat-msg-meta { display: flex; flex-wrap: wrap; gap: .35rem .65rem; margin-top: .25rem; font-size: .7rem; color: var(--bs-secondary-color); }
+    .chat-msg.user .chat-msg-meta { justify-content: flex-end; }
+    .chat-reason { margin-top: .45rem; font-size: .8rem; color: var(--bs-secondary-color); }
+    .chat-reason pre { max-height: 10rem; overflow: auto; white-space: pre-wrap; }
+    .chat-images { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
+    .chat-images img { max-width: 8rem; max-height: 8rem; border-radius: .4rem; object-fit: cover; }
+    .chat-composer { display: grid; gap: .5rem; }
+    .chat-compose-row { display: flex; gap: .5rem; align-items: end; }
+    .chat-compose-row textarea { flex: 1; min-width: 0; min-height: 3.2rem; resize: vertical; }
+    .chat-attach-list { display: flex; flex-wrap: wrap; gap: .35rem; }
+    .chat-attach-list:empty { display: none; }
+    .chat-attach-chip { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .45rem; border: 1px solid var(--bs-border-color); border-radius: 999px; font-size: .75rem; }
+    @media (max-width: 991.98px) {
+      .chat-layout { grid-template-columns: minmax(0, 1fr); }
+      .chat-list-items { max-height: 9rem; }
+      .chat-toolbar > * { flex: 1 1 100%; }
+      #tab-chat.active { min-height: calc(100vh - 12rem); }
+    }
     p.error:empty { display: none; }
     @media (max-width: 767.98px) {
       .app-shell { flex-direction: column; }
@@ -220,6 +262,7 @@
         <a class="nav-link" href="#settings" data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</a>
         <a class="nav-link" href="#models" data-tab="models"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>Модели</a>
         <a class="nav-link" href="#pools" data-tab="pools"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>Пулы</a>
+        <a class="nav-link" href="#chat" data-tab="chat"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 1 1 18 0z"/></svg>Чат</a>
         <a class="nav-link" href="#journal" data-tab="journal"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg>Журнал</a>
         <a class="nav-link" href="#stats" data-tab="stats"><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><path d="M8 16v-5M12 16V8M16 16v-3"/></svg>Статистика</a>
         <a class="nav-link" href="#docs" data-tab="docs"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M6 19a2 2 0 0 1 2-2h11"/></svg>Документация</a>
@@ -358,6 +401,59 @@
               <p id="custom-status" class="small mb-0"></p>
             </div>
           </dialog>
+        </section>
+
+        <section id="tab-chat" class="tab">
+          <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3">
+            <div>
+              <h1 class="h3 mb-1">Чат</h1>
+              <p class="text-body-secondary mb-0">Выберите модель или пул и проверьте ответ. Запрос идёт через тот же шлюз, что и клиенты API, и попадает в журнал.</p>
+            </div>
+            <button type="button" id="chat-new" class="btn btn-primary">Новый чат</button>
+          </div>
+          <div class="chat-layout">
+            <aside class="chat-list">
+              <input id="chat-search" class="form-control form-control-sm" placeholder="Найти чат" autocomplete="off" spellcheck="false">
+              <div id="chat-list" class="chat-list-items"></div>
+            </aside>
+            <div class="chat-main">
+              <div class="chat-toolbar">
+                <div>
+                  <label class="form-label" for="chat-model-search">Модель</label>
+                  <input id="chat-model-search" class="form-control form-control-sm mb-1" placeholder="Найти модель" autocomplete="off" spellcheck="false">
+                  <div class="d-flex align-items-center gap-2">
+                    <span id="chat-model-mark"></span>
+                    <select id="chat-model" class="form-select"></select>
+                  </div>
+                </div>
+                <div id="chat-effort-wrap" hidden>
+                  <label class="form-label" for="chat-effort">Рассуждение</label>
+                  <select id="chat-effort" class="form-select"></select>
+                </div>
+                <div class="flex-grow-1">
+                  <label class="form-label" for="chat-system">Системный промпт</label>
+                  <input id="chat-system" class="form-control" placeholder="Необязательно" autocomplete="off">
+                </div>
+                <button type="button" id="chat-clear" class="btn btn-outline-secondary">Очистить</button>
+              </div>
+              <p id="chat-status" class="small mb-0 text-body-secondary" aria-live="polite"></p>
+              <div id="chat-log" class="chat-log"></div>
+              <div class="chat-composer">
+                <div id="chat-attach-list" class="chat-attach-list"></div>
+                <div class="chat-compose-row">
+                  <button type="button" id="chat-attach" class="btn btn-outline-secondary btn-icon" title="Прикрепить изображение" aria-label="Прикрепить изображение" hidden>
+                    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>
+                  </button>
+                  <textarea id="chat-input" class="form-control" rows="2" placeholder="Сообщение. Enter — отправить, Shift+Enter — новая строка"></textarea>
+                  <div class="d-flex flex-column gap-2">
+                    <button type="button" id="chat-send" class="btn btn-primary">Отправить</button>
+                    <button type="button" id="chat-stop" class="btn btn-outline-secondary" hidden>Стоп</button>
+                  </div>
+                </div>
+                <input id="chat-file" type="file" accept="image/*" multiple hidden>
+              </div>
+            </div>
+          </div>
         </section>
 
         <section id="tab-journal" class="tab">

@@ -1,4 +1,4 @@
-const tabNames = { home: 'Главная', settings: 'Настройки', models: 'Модели', pools: 'Пулы', journal: 'Журнал', stats: 'Статистика', docs: 'Документация' }
+const tabNames = { home: 'Главная', settings: 'Настройки', models: 'Модели', pools: 'Пулы', chat: 'Чат', journal: 'Журнал', stats: 'Статистика', docs: 'Документация' }
 const providers = document.querySelector('#providers')
 let poolCatalog = []
 let poolMembers = []
@@ -22,6 +22,7 @@ themeButton.onclick = () => applyTheme(document.documentElement.dataset.bsTheme 
 document.querySelector('#refresh').onclick = () => {
   load({ refreshUsage: true }).catch(() => undefined)
   if (document.querySelector('#tab-models').classList.contains('active')) loadCatalog(true)
+  if (document.querySelector('#tab-chat').classList.contains('active')) loadChatModels(true)
 }
 const tabNav = document.querySelector('nav.tabs')
 const savedTab = localStorage.getItem('tab')
@@ -56,6 +57,7 @@ function showTab(name) {
   if (name === 'settings' && appReady) load().catch(() => undefined)
   if (name === 'models') loadCatalog(false)
   if (name === 'pools') loadPools()
+  if (name === 'chat') loadChatTab()
   if (name === 'stats') loadStats()
   if (journalWatch) refreshJournal()
 }
@@ -2782,6 +2784,436 @@ document.querySelectorAll('.url-line a').forEach((link) => {
 
 function escape(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
+}
+
+const CHAT_STORE = 'test-chats'
+let chatModels = []
+let chatSending = false
+let chatAbort = null
+let chatAttach = []
+let chatState = loadChatState()
+
+function loadChatState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHAT_STORE) || 'null')
+    if (saved && Array.isArray(saved.chats)) return saved
+  } catch {}
+  return { chats: [], activeId: '' }
+}
+
+function saveChatState() {
+  const compact = {
+    activeId: chatState.activeId,
+    chats: chatState.chats.slice(0, 30).map((chat) => ({
+      ...chat,
+      messages: (chat.messages ?? []).slice(-80).map((message) => ({
+        role: message.role,
+        content: String(message.content ?? ''),
+        ...(message.reasoning ? { reasoning: String(message.reasoning).slice(0, 8000) } : {}),
+        ...(message.error ? { error: true } : {}),
+        ...(message.model ? { model: message.model } : {}),
+        ...(message.usage ? { usage: message.usage } : {}),
+      })),
+    })),
+  }
+  localStorage.setItem(CHAT_STORE, JSON.stringify(compact))
+}
+
+function activeChat() {
+  return chatState.chats.find((chat) => chat.id === chatState.activeId) ?? chatState.chats[0]
+}
+
+function createChat(model = '') {
+  const chat = {
+    id: crypto.randomUUID(),
+    title: 'Новый чат',
+    model: model || document.querySelector('#chat-model').value || chatModels[0]?.id || '',
+    system: '',
+    effort: '',
+    cacheKey: `chat_${crypto.randomUUID().replaceAll('-', '')}`,
+    messages: [],
+    updatedAt: Date.now(),
+  }
+  chatState.chats.unshift(chat)
+  chatState.activeId = chat.id
+  saveChatState()
+  renderChat()
+  document.querySelector('#chat-input')?.focus()
+}
+
+function chatModelInfo(id) {
+  return chatModels.find((model) => model.id === id)
+}
+
+async function loadChatModels(refresh = false) {
+  const status = document.querySelector('#chat-status')
+  try {
+    const [catalog, pools] = await Promise.all([
+      api(`/api/catalog${refresh ? '?refresh=1' : ''}`).catch((error) => ({ data: [], error: error.message })),
+      api('/api/pools').catch(() => ({ data: [] })),
+    ])
+    const models = (catalog.data ?? []).filter((model) => model.enabled !== false && (model.capability || 'chat') === 'chat').map((model) => ({
+      id: model.id,
+      name: model.name || model.id,
+      provider: model.provider || providerOfModel(model.id),
+      supportsImages: Boolean(model.supportsImages),
+      efforts: Array.isArray(model.efforts) ? model.efforts : [],
+    }))
+    const poolRows = (pools.data ?? []).map((pool) => ({
+      id: `pool/${pool.id}`,
+      name: pool.id,
+      provider: 'Пул',
+      supportsImages: pool.members?.some((id) => models.find((model) => model.id === id)?.supportsImages),
+      efforts: [],
+    }))
+    chatModels = [...poolRows, ...models]
+    if (catalog.error && !chatModels.length && status) status.textContent = catalog.error
+    fillChatModels()
+    const chat = activeChat()
+    const selected = document.querySelector('#chat-model').value
+    if (chat && selected && chat.model !== selected) {
+      chat.model = selected
+      saveChatState()
+    }
+    syncChatControls()
+    renderChatList()
+  } catch (error) {
+    if (status) status.textContent = error.message
+  }
+}
+
+function fillChatModels() {
+  const select = document.querySelector('#chat-model')
+  const query = document.querySelector('#chat-model-search').value.trim().toLowerCase()
+  const wanted = activeChat()?.model || select.value
+  const groups = new Map()
+  for (const model of chatModels) {
+    const hay = `${model.id} ${model.name} ${model.provider}`.toLowerCase()
+    if (query && !hay.includes(query) && model.id !== wanted) continue
+    const key = model.provider || 'Другие'
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(model)
+  }
+  const nodes = []
+  if (!chatModels.length) {
+    const empty = new Option('Нет доступных моделей', '')
+    empty.disabled = true
+    nodes.push(empty)
+  }
+  for (const [label, models] of groups) {
+    const group = document.createElement('optgroup')
+    group.label = label
+    group.append(...models.map((model) => new Option(`${model.name} · ${model.id}`, model.id)))
+    nodes.push(group)
+  }
+  select.replaceChildren(...nodes)
+  if (wanted && [...select.options].some((option) => option.value === wanted)) select.value = wanted
+  else if (select.options.length) select.selectedIndex = 0
+}
+
+function syncChatControls() {
+  const chat = activeChat()
+  const model = chatModelInfo(chat?.model || document.querySelector('#chat-model').value)
+  document.querySelector('#chat-model-mark').innerHTML = model ? providerMark(providerOfModel(model.id), model.provider) : ''
+  const efforts = model?.efforts ?? []
+  const effortWrap = document.querySelector('#chat-effort-wrap')
+  const effort = document.querySelector('#chat-effort')
+  effortWrap.hidden = !efforts.length
+  if (efforts.length) {
+    effort.replaceChildren(new Option('По умолчанию', ''), ...efforts.map((value) => new Option(value, value)))
+    effort.value = efforts.includes(chat?.effort) ? chat.effort : ''
+  }
+  document.querySelector('#chat-attach').hidden = !model?.supportsImages
+  if (!model?.supportsImages) {
+    chatAttach = []
+    renderChatAttach()
+  }
+  document.querySelector('#chat-system').value = chat?.system ?? ''
+  const busy = chatSending
+  document.querySelector('#chat-send').disabled = busy || !chatModels.length
+  document.querySelector('#chat-stop').hidden = !busy
+  document.querySelector('#chat-input').disabled = busy
+}
+
+function renderChatList() {
+  const query = document.querySelector('#chat-search').value.trim().toLowerCase()
+  const list = document.querySelector('#chat-list')
+  const rows = chatState.chats.filter((chat) => `${chat.title} ${chat.model}`.toLowerCase().includes(query))
+  if (!rows.length) {
+    list.innerHTML = `<p class="text-body-secondary small mb-0">${chatState.chats.length ? 'Чаты не найдены' : 'Пока нет чатов. Нажмите «Новый чат».'}</p>`
+    return
+  }
+  list.replaceChildren(...rows.map((chat) => {
+    const item = document.createElement('div')
+    item.className = `chat-item${chat.id === chatState.activeId ? ' active' : ''}`
+    item.innerHTML = `<button type="button" class="chat-item-copy border-0 bg-transparent p-0 text-start"><span class="chat-item-title">${escape(chat.title)}</span><span class="chat-item-meta">${escape(chat.model || 'модель не выбрана')}</span></button><button type="button" class="btn btn-outline-secondary btn-icon chat-item-delete" title="Удалить" aria-label="Удалить">×</button>`
+    item.querySelector('.chat-item-copy').onclick = () => {
+      if (chatSending) stopChat()
+      chatState.activeId = chat.id
+      saveChatState()
+      renderChat()
+    }
+    item.querySelector('.chat-item-delete').onclick = () => {
+      if (chat.id === chatState.activeId && chatSending) stopChat()
+      chatState.chats = chatState.chats.filter((entry) => entry.id !== chat.id)
+      if (chatState.activeId === chat.id) chatState.activeId = chatState.chats[0]?.id ?? ''
+      saveChatState()
+      if (!chatState.chats.length) createChat()
+      else renderChat()
+    }
+    return item
+  }))
+}
+
+function chatUsageText(usage) {
+  if (!usage) return ''
+  const parts = []
+  if (Number.isFinite(usage.prompt_tokens)) parts.push(`вход ${usage.prompt_tokens}`)
+  if (Number.isFinite(usage.completion_tokens)) parts.push(`выход ${usage.completion_tokens}`)
+  const cached = usage.prompt_tokens_details?.cached_tokens
+  if (Number.isFinite(cached) && cached) parts.push(`кеш ${cached}`)
+  return parts.join(' · ')
+}
+
+function renderChatLog() {
+  const log = document.querySelector('#chat-log')
+  const chat = activeChat()
+  const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80
+  if (!chat?.messages.length) {
+    log.replaceChildren()
+    return
+  }
+  log.replaceChildren(...chat.messages.map((message) => {
+    const row = document.createElement('article')
+    row.className = `chat-msg ${message.role}${message.error ? ' error' : ''}`
+    const images = (message.images ?? []).map((image) => `<img src="${escape(image.url)}" alt="">`).join('')
+    const reasoning = message.reasoning ? `<details class="chat-reason"><summary>Рассуждение</summary><pre>${escape(message.reasoning)}</pre></details>` : ''
+    const meta = [message.model, chatUsageText(message.usage)].filter(Boolean).map((value) => `<span>${escape(value)}</span>`).join('')
+    row.innerHTML = `<div class="chat-msg-bubble">${escape(message.content || (message.role === 'assistant' && chatSending ? '…' : ''))}</div>${images ? `<div class="chat-images">${images}</div>` : ''}${reasoning}${meta ? `<div class="chat-msg-meta">${meta}</div>` : ''}`
+    return row
+  }))
+  if (stick) log.scrollTop = log.scrollHeight
+}
+
+function renderChatAttach() {
+  const list = document.querySelector('#chat-attach-list')
+  list.replaceChildren(...chatAttach.map((image, index) => {
+    const chip = document.createElement('span')
+    chip.className = 'chat-attach-chip'
+    chip.innerHTML = `${escape(image.name)} <button type="button" class="btn btn-sm btn-link p-0" aria-label="Убрать">×</button>`
+    chip.querySelector('button').onclick = () => {
+      chatAttach.splice(index, 1)
+      renderChatAttach()
+    }
+    return chip
+  }))
+}
+
+function renderChat() {
+  if (!chatState.chats.length) {
+    createChat()
+    return
+  }
+  const chat = activeChat()
+  chatState.activeId = chat.id
+  renderChatList()
+  fillChatModels()
+  syncChatControls()
+  renderChatLog()
+}
+
+async function loadChatTab() {
+  renderChat()
+  await loadChatModels(false)
+  renderChat()
+}
+
+function stopChat() {
+  chatAbort?.abort()
+  chatAbort = null
+}
+
+function chatUserContent(text, images) {
+  if (!images.length) return text
+  return [
+    ...(text ? [{ type: 'text', text }] : []),
+    ...images.map((image) => ({ type: 'image_url', image_url: { url: image.url } })),
+  ]
+}
+
+function chatRequestMessages(chat) {
+  const messages = []
+  if (chat.system.trim()) messages.push({ role: 'system', content: chat.system.trim() })
+  for (const message of chat.messages) {
+    if (message.error) continue
+    if (message.role === 'user') messages.push({ role: 'user', content: chatUserContent(message.content, message.images ?? []) })
+    if (message.role === 'assistant') messages.push({ role: 'assistant', content: message.content || '' })
+  }
+  return messages
+}
+
+async function chatFetch(body, signal) {
+  const headers = { 'content-type': 'application/json' }
+  const settingsKey = sessionStorage.getItem('settingsKey')
+  if (settingsKey) headers['x-settings-key'] = settingsKey
+  const response = await fetch('/api/chat', { method: 'POST', headers, body: JSON.stringify(body), signal })
+  if (response.status === 401) {
+    const payload = await response.clone().json().catch(() => ({}))
+    if (payload.error?.code === 'settings_auth') {
+      const entered = await askSettingsKey(payload.error.message)
+      if (!entered) throw new Error('Вход отменён')
+      sessionStorage.setItem('settingsKey', entered)
+      return chatFetch(body, signal)
+    }
+  }
+  return response
+}
+
+async function readChatStream(response, onDelta) {
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const parts = buffer.split('\n\n')
+    buffer = parts.pop() ?? ''
+    for (const part of parts) {
+      const data = part.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('\n')
+      if (!data || data === '[DONE]') continue
+      const payload = JSON.parse(data)
+      if (payload.error) throw new Error(payload.error.message || 'Ошибка модели')
+      onDelta(payload)
+    }
+  }
+}
+
+async function sendChat() {
+  const chat = activeChat()
+  const input = document.querySelector('#chat-input')
+  const text = input.value.trim()
+  const images = chatAttach.slice()
+  if (!chat || chatSending || (!text && !images.length)) return
+  const model = document.querySelector('#chat-model').value
+  if (!model) {
+    document.querySelector('#chat-status').textContent = 'Выберите модель'
+    return
+  }
+  chat.model = model
+  chat.system = document.querySelector('#chat-system').value
+  chat.effort = document.querySelector('#chat-effort').value
+  if (chat.title === 'Новый чат' && text) chat.title = text.slice(0, 48)
+  chat.messages.push({ role: 'user', content: text, ...(images.length ? { images } : {}) })
+  const reply = { role: 'assistant', content: '', reasoning: '', model }
+  chat.messages.push(reply)
+  chat.updatedAt = Date.now()
+  input.value = ''
+  chatAttach = []
+  renderChatAttach()
+  chatSending = true
+  chatAbort = new AbortController()
+  document.querySelector('#chat-status').textContent = `Ответ от ${model}…`
+  renderChat()
+  try {
+    const response = await chatFetch({
+      model,
+      stream: true,
+      messages: chatRequestMessages({ ...chat, messages: chat.messages.slice(0, -1) }),
+      prompt_cache_key: chat.cacheKey,
+      ...(chat.effort ? { reasoning_effort: chat.effort } : {}),
+    }, chatAbort.signal)
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}))
+      throw new Error(payload.error?.message ?? response.statusText)
+    }
+    await readChatStream(response, (payload) => {
+      const delta = payload.choices?.[0]?.delta ?? {}
+      if (delta.content) reply.content += delta.content
+      if (delta.reasoning_content) reply.reasoning += delta.reasoning_content
+      if (payload.usage) reply.usage = payload.usage
+      if (payload.model) reply.model = payload.model
+      renderChatLog()
+    })
+    if (!reply.content && !reply.reasoning) reply.content = 'Пустой ответ'
+    document.querySelector('#chat-status').textContent = chatUsageText(reply.usage) || 'Готово'
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      if (!reply.content && !reply.reasoning) chat.messages.pop()
+      else reply.content = reply.content || 'Остановлено'
+      document.querySelector('#chat-status').textContent = 'Остановлено'
+    } else {
+      reply.error = true
+      reply.content = error.message
+      document.querySelector('#chat-status').textContent = error.message
+    }
+  } finally {
+    chatSending = false
+    chatAbort = null
+    saveChatState()
+    renderChat()
+  }
+}
+
+document.querySelector('#chat-new').onclick = () => createChat(document.querySelector('#chat-model').value)
+document.querySelector('#chat-clear').onclick = () => {
+  const chat = activeChat()
+  if (!chat) return
+  if (chatSending) stopChat()
+  chat.messages = []
+  chat.title = 'Новый чат'
+  chat.cacheKey = `chat_${crypto.randomUUID().replaceAll('-', '')}`
+  saveChatState()
+  renderChat()
+}
+document.querySelector('#chat-search').oninput = renderChatList
+document.querySelector('#chat-model-search').oninput = () => { fillChatModels(); syncChatControls() }
+document.querySelector('#chat-model').onchange = () => {
+  const chat = activeChat()
+  if (chat) {
+    chat.model = document.querySelector('#chat-model').value
+    saveChatState()
+  }
+  syncChatControls()
+}
+document.querySelector('#chat-system').onchange = () => {
+  const chat = activeChat()
+  if (!chat) return
+  chat.system = document.querySelector('#chat-system').value
+  saveChatState()
+}
+document.querySelector('#chat-effort').onchange = () => {
+  const chat = activeChat()
+  if (!chat) return
+  chat.effort = document.querySelector('#chat-effort').value
+  saveChatState()
+}
+document.querySelector('#chat-send').onclick = () => sendChat()
+document.querySelector('#chat-stop').onclick = () => stopChat()
+document.querySelector('#chat-input').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    sendChat()
+  }
+})
+document.querySelector('#chat-attach').onclick = () => document.querySelector('#chat-file').click()
+document.querySelector('#chat-file').onchange = async (event) => {
+  const files = [...event.currentTarget.files ?? []]
+  event.currentTarget.value = ''
+  for (const file of files.slice(0, 4 - chatAttach.length)) {
+    if (!file.type.startsWith('image/')) continue
+    chatAttach.push({ name: file.name, url: await fileToDataUrl(file) })
+  }
+  renderChatAttach()
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(reader.error || new Error('Не удалось прочитать файл'))
+    reader.readAsDataURL(file)
+  })
 }
 
 journalPending.onclick = () => {

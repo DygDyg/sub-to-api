@@ -244,6 +244,9 @@ async function handleAdmin(service, store, runtime, hooks, url, request, respons
   const pool = /^\/api\/pools\/([^/]+)$/.exec(url.pathname)
   if (pool && request.method === 'DELETE') return send(response, 200, await service.deletePool(decodeURIComponent(pool[1])))
   if (request.method === 'GET' && url.pathname === '/api/catalog') return send(response, 200, await service.catalog(request.signal, url.searchParams.get('refresh') === '1'))
+  if (request.method === 'POST' && url.pathname === '/api/chat') {
+    return runChat(service, await readJson(request), request, response, { keyLabel: 'Чат' })
+  }
   const providerState = /^\/api\/providers\/([a-z0-9_-]+)\/enabled$/.exec(url.pathname)
   if (providerState && request.method === 'POST') {
     const body = await readJson(request)
@@ -309,14 +312,22 @@ async function handleOpenAI(service, store, url, request, response, onUnauthoriz
   const video = /^\/v1\/videos\/([^/]+)$/.exec(url.pathname)
   if (request.method === 'GET' && video) return send(response, 200, await service.videoStatus(decodeURIComponent(video[1]), request.signal))
   if (request.method === 'POST' && url.pathname === '/v1/chat/completions') {
-    const canonical = chatCompletionToCanonical(await readJson(request), request.headers)
-    if (auth.label) canonical.keyLabel = auth.label
-    if (Array.isArray(auth.models)) canonical.allowedModels = auth.models
-    const events = service.stream(canonical)
-    if (canonical.stream) return writeChatStream(response, canonical.model, events)
-    return send(response, 200, await collectChatCompletion(canonical.model, events))
+    return runChat(service, await readJson(request), request, response, {
+      ...(auth.label ? { keyLabel: auth.label } : {}),
+      ...(Array.isArray(auth.models) ? { allowedModels: auth.models } : {}),
+    })
   }
   send(response, 404, { error: { message: 'Unknown OpenAI endpoint', type: 'invalid_request_error' } })
+}
+
+async function runChat(service, body, request, response, extras = {}) {
+  const canonical = chatCompletionToCanonical(body, request.headers)
+  if (extras.keyLabel) canonical.keyLabel = extras.keyLabel
+  if (Array.isArray(extras.allowedModels)) canonical.allowedModels = extras.allowedModels
+  if (request.signal) canonical.signal = request.signal
+  const events = service.stream(canonical)
+  if (canonical.stream) return writeChatStream(response, canonical.model, events)
+  return send(response, 200, await collectChatCompletion(canonical.model, events))
 }
 
 function headerValue(value) {

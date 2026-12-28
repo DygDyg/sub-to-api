@@ -180,26 +180,35 @@ export async function writeChatStream(response, model, events) {
   let finishReason = 'stop'
   let usage
   let failed = false
-  for await (const event of events) {
-    if (event.type === 'text' || event.type === 'reasoning') {
-      send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: event.type === 'text' ? { content: event.text ?? '' } : { reasoning_content: event.text ?? '' }, finish_reason: null }] })
-    } else if (event.type === 'tool_call') {
-      const first = !calls.has(event.id)
-      if (first) calls.set(event.id, calls.size)
-      finishReason = 'tool_calls'
-      send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: { tool_calls: [{ index: calls.get(event.id), ...(first ? { id: event.id, type: 'function' } : {}), function: { ...(event.name ? { name: event.name } : {}), arguments: event.arguments ?? '' } }] }, finish_reason: null }] })
-    } else if (event.type === 'reasoning_replay' && event.item?.encrypted_content && event.id) {
-      reasoningItems.push({ call_id: event.id, ...event.item })
-    } else if (event.type === 'usage') {
-      usage = usageOf(event)
-    } else if (event.type === 'done') {
-      finishReason = event.finishReason || finishReason
-    } else if (event.type === 'error') {
-      failed = true
-      send({ error: { message: event.text ?? 'Provider error', type: event.code ?? 'provider_error' } })
-      break
+  try {
+    for await (const event of events) {
+      if (response.writableEnded || response.destroyed) return
+      if (event.type === 'text' || event.type === 'reasoning') {
+        send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: event.type === 'text' ? { content: event.text ?? '' } : { reasoning_content: event.text ?? '' }, finish_reason: null }] })
+      } else if (event.type === 'tool_call') {
+        const first = !calls.has(event.id)
+        if (first) calls.set(event.id, calls.size)
+        finishReason = 'tool_calls'
+        send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: { tool_calls: [{ index: calls.get(event.id), ...(first ? { id: event.id, type: 'function' } : {}), function: { ...(event.name ? { name: event.name } : {}), arguments: event.arguments ?? '' } }] }, finish_reason: null }] })
+      } else if (event.type === 'reasoning_replay' && event.item?.encrypted_content && event.id) {
+        reasoningItems.push({ call_id: event.id, ...event.item })
+      } else if (event.type === 'usage') {
+        usage = usageOf(event)
+      } else if (event.type === 'done') {
+        finishReason = event.finishReason || finishReason
+      } else if (event.type === 'error') {
+        failed = true
+        send({ error: { message: event.text ?? 'Provider error', type: event.code ?? 'provider_error' } })
+        break
+      }
+    }
+    if (!failed && !response.writableEnded && !response.destroyed) {
+      send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: reasoningItems.length ? { reasoning_items: reasoningItems } : {}, finish_reason: finishReason }], ...(usage ? { usage } : {}) })
+    }
+  } catch (error) {
+    if (!response.writableEnded && !response.destroyed) {
+      send({ error: { message: error instanceof Error ? error.message : String(error), type: error?.code ?? 'provider_error' } })
     }
   }
-  if (!failed) send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: reasoningItems.length ? { reasoning_items: reasoningItems } : {}, finish_reason: finishReason }], ...(usage ? { usage } : {}) })
-  response.end('data: [DONE]\n\n')
+  if (!response.writableEnded && !response.destroyed) response.end('data: [DONE]\n\n')
 }
