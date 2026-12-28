@@ -136,6 +136,8 @@
     .pool-actions .btn-icon svg { width: .85rem; height: .85rem; }
     .pool-member.drag-over { background: var(--bs-primary-bg-subtle); }
     .pool-member.dragging { opacity: .45; }
+    .pool-ignore { min-height: 0; }
+    .pool-ignore .form-check-input { float: none; margin-top: .2rem; }
     .price-col { min-width: 7rem; text-align: right; font-variant-numeric: tabular-nums; font-size: .875rem; }
     .price-col span { display: block; color: var(--bs-secondary-color); font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; }
     .tags { display: flex; flex-wrap: wrap; gap: .35rem; }
@@ -269,7 +271,7 @@
               <button id="open-connect" class="btn btn-primary" type="button">Добавить</button>
             </div>
           </div>
-          <div id="providers" class="vstack gap-3"></div>
+          <div id="providers" class="vstack gap-3"><p class="text-body-secondary mb-0" data-providers-loading>Загрузка провайдеров…</p></div>
           <dialog id="connect-dialog" class="p-4">
             <form method="dialog" class="vstack gap-3">
               <div class="d-flex justify-content-between align-items-center gap-3">
@@ -626,7 +628,7 @@
           <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
             <div>
               <h1 class="h3 mb-1">Пулы</h1>
-              <p class="text-body-secondary mb-0">В клиенте укажите <code>pool/имя</code>. Диалог держится на одной модели, пока остаток больше 5% и передан <code>prompt_cache_key</code>. Галочка «Игнорировать конец лимита» оставляет модель в выборе при остатке 0%: пул пропускает её только после ошибки самой модели. Если модель ответила ошибкой до первого токена, пул пробует следующую, но не ту, в чьё окно не влезает уже заполненный контекст этого запроса.</p>
+              <p class="text-body-secondary mb-0">В клиенте укажите <code>pool/имя</code>. Диалог держится на одной модели, пока остаток больше 5% и передан <code>prompt_cache_key</code>. Галочка «Игнорировать конец лимита» у модели оставляет её в выборе при остатке 0%: пул пропускает эту модель только после её собственной ошибки. Если модель ответила ошибкой до первого токена, пул пробует следующую, но не ту, в чьё окно не влезает уже заполненный контекст этого запроса.</p>
             </div>
             <button id="open-pool" class="btn btn-primary d-inline-flex align-items-center gap-2" type="button">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -654,11 +656,6 @@
                   </select>
                 </div>
               </div>
-              <div class="form-check">
-                <input class="form-check-input" type="checkbox" id="pool-ignore-limit" name="ignoreLimit">
-                <label class="form-check-label" for="pool-ignore-limit">Игнорировать конец лимита</label>
-                <p class="text-body-secondary small mb-0">Модель не снимается из выбора при остатке 0%. Пул пропускает её только если она сама ответит ошибкой.</p>
-              </div>
               <div id="pool-complexity" class="border rounded p-3 vstack gap-2" hidden>
                 <div class="row g-2 align-items-end">
                   <div class="col-md-6">
@@ -674,7 +671,7 @@
               <div class="d-flex justify-content-between align-items-start gap-3">
                 <div>
                   <div class="form-label mb-0">Модели</div>
-                  <p class="text-body-secondary small mb-0">Порядок сверху вниз. Для «Первая с оставшимся лимитом» берётся первая подходящая.</p>
+                  <p class="text-body-secondary small mb-0">Порядок сверху вниз. Для «Первая с оставшимся лимитом» берётся первая подходящая. Галочка у модели оставляет её в выборе при остатке 0%.</p>
                 </div>
                 <button type="button" id="pool-add-toggle" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" aria-expanded="false" aria-controls="pool-picker">
                   Добавить

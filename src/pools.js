@@ -8,10 +8,25 @@ export function normalizePool(input) {
   const strategy = STRATEGIES.includes(input?.strategy) ? input.strategy : 'most-remaining'
   const members = [...new Set((Array.isArray(input?.members) ? input.members : []).map(String))].filter((member) => /^[a-z0-9_-]+\/\S+$/.test(member))
   if (members.length < 2) throw Object.assign(new Error('В пуле нужны хотя бы две модели вида provider/model'), { status: 400 })
-  const ignoreLimit = input?.ignoreLimit === true
-  if (strategy !== 'by-complexity') return ignoreLimit ? { id, strategy, members, ignoreLimit } : { id, strategy, members }
+  const ignoreLimits = ignoreLimitsOf({ ...input, members })
+  const extra = ignoreLimits.length ? { ignoreLimits } : {}
+  if (strategy !== 'by-complexity') return { id, strategy, members, ...extra }
   const classifier = CLASSIFIERS.includes(input?.classifier) ? input.classifier : 'heuristic'
-  return ignoreLimit ? { id, strategy, members, classifier, ignoreLimit } : { id, strategy, members, classifier }
+  return { id, strategy, members, classifier, ...extra }
+}
+
+/** Модели пула, которые остаются в выборе при остатке 0%. Старое поле ignoreLimit распространяется на весь пул. */
+export function ignoreLimitsOf(pool) {
+  const members = Array.isArray(pool?.members) ? pool.members.map(String) : []
+  if (Array.isArray(pool?.ignoreLimits)) {
+    const wanted = new Set(pool.ignoreLimits.map(String))
+    return members.filter((member) => wanted.has(member))
+  }
+  return pool?.ignoreLimit === true ? [...members] : []
+}
+
+export function memberIgnoresLimit(pool, member) {
+  return ignoreLimitsOf(pool).includes(member)
 }
 
 /** @param {{supported?: boolean, windows?: {usedPercent?: number}[]}} [snapshot] */

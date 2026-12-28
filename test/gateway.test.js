@@ -84,6 +84,24 @@ test('model catalog is cached and refresh bypasses it', async () => {
   assert.equal(calls, 2)
 })
 
+test('catalog loads provider model lists in parallel', async () => {
+  const started = []
+  const delayed = (id) => {
+    const provider = new BaseProvider(id, id)
+    provider.listModels = async () => {
+      started.push(Date.now())
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      return [{ id: `${id}-model`, name: id }]
+    }
+    return provider
+  }
+  const service = new GatewayService({ read: async () => ({ settings: {} }) }, new ProviderRegistry([delayed('grok'), delayed('codex')]))
+  const catalog = await service.catalog()
+  assert.equal(started.length, 2)
+  assert.ok(Math.abs(started[0] - started[1]) < 30)
+  assert.deepEqual(catalog.data.map((row) => row.id), ['grok/grok-model', 'codex/codex-model'])
+})
+
 test('provider switch hides models and blocks routing without deleting the provider', async () => {
   const store = new Store(join(await mkdtemp(join(tmpdir(), 'providers-')), 'state.json'))
   const provider = new BaseProvider('grok', 'Grok')
@@ -167,6 +185,27 @@ test('pool keeps a model at 0% quota when ignoreLimit is set', async () => {
   }
   assert.equal(await run(), 'codex')
   assert.deepEqual(seen, ['codex', 'grok', 'grok', 'codex'])
+})
+
+test('pool ignoreLimit can be set per model', async () => {
+  const grok = new BaseProvider('grok', 'Grok')
+  const codex = new BaseProvider('codex', 'Codex')
+  grok.usage = async () => ({ supported: true, windows: [{ kind: 'other', usedPercent: 100 }], fetchedAt: 1 })
+  grok.stream = async function* () { yield { type: 'text', text: 'grok' } }
+  codex.stream = async function* () { yield { type: 'text', text: 'codex' } }
+  const pool = { id: 'p', strategy: 'first-available', members: ['grok/a', 'codex/b'], ignoreLimits: ['grok/a'] }
+  const service = new GatewayService({
+    read: async () => ({ pools: [pool], settings: {} }),
+    update: async () => {},
+  }, new ProviderRegistry([grok, codex]))
+  const run = async () => {
+    const out = []
+    for await (const event of service.stream({ model: 'pool/p', messages: [{ role: 'user', content: 'ping' }] })) out.push(event)
+    return out.find((event) => event.type === 'text')?.text
+  }
+  assert.equal(await run(), 'grok')
+  pool.ignoreLimits = ['codex/b']
+  assert.equal(await run(), 'codex')
 })
 
 test('pool skips a model whose window is smaller than the filled request', async () => {

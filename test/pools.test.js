@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chooseMember, estimateTokens, fitsContext, normalizePool, remainingPercent } from '../src/pools.js'
+import { chooseMember, estimateTokens, fitsContext, ignoreLimitsOf, memberIgnoresLimit, normalizePool, remainingPercent } from '../src/pools.js'
 import { classifyHeuristic, enabledClassifiers, normalizeComplexity, parseTier, tierOf, tierOrder } from '../src/complexity.js'
 
 test('pool keeps a cached conversation on the same model while quota remains', () => {
@@ -38,9 +38,12 @@ test('pool name and members are validated', () => {
   assert.equal(smart.classifier, 'auto')
   assert.equal(normalizePool({ id: 'smart', strategy: 'by-complexity', members: ['grok/a', 'codex/b'] }).classifier, 'heuristic')
   assert.equal(normalizePool({ id: 'smart', strategy: 'most-remaining', members: ['grok/a', 'codex/b'] }).classifier, undefined)
-  assert.equal(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'], ignoreLimit: true }).ignoreLimit, true)
-  assert.equal(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'] }).ignoreLimit, undefined)
-  assert.equal(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'], ignoreLimit: 'yes' }).ignoreLimit, undefined)
+  assert.deepEqual(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'], ignoreLimit: true }).ignoreLimits, ['grok/a', 'codex/b'])
+  assert.equal(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'] }).ignoreLimits, undefined)
+  assert.equal(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'], ignoreLimit: 'yes' }).ignoreLimits, undefined)
+  assert.deepEqual(normalizePool({ id: 'fast', members: ['grok/a', 'codex/b'], ignoreLimits: ['codex/b', 'missing/x'] }).ignoreLimits, ['codex/b'])
+  assert.equal(memberIgnoresLimit({ members: ['grok/a', 'codex/b'], ignoreLimit: true }, 'grok/a'), true)
+  assert.deepEqual(ignoreLimitsOf({ members: ['grok/a', 'codex/b'], ignoreLimits: ['codex/b'] }), ['codex/b'])
 })
 
 test('heuristic scores short chatter low and architecture high', () => {

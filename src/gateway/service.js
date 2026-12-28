@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { apiKeyScopeOf, apiKeysOf, filterByKeyModels, keyAllowsModel, normalizeSettingsKeyScope, settingsExposureOf } from '../network.js'
 import { buildStats, recordUsage, usageByKey } from '../stats.js'
-import { chooseMember, estimateTokens, fitsContext, normalizePool, remainingPercent } from '../pools.js'
+import { chooseMember, estimateTokens, fitsContext, ignoreLimitsOf, memberIgnoresLimit, normalizePool, remainingPercent } from '../pools.js'
 import { CLASSIFIER_PROMPT, TIERS, TIERS_GUIDE, TIER_INFO, classifyHeuristic, complexityOf, enabledClassifiers, normalizeComplexity, lastUserText, normalizeTier, parseTier, tierOf, tierOrder } from '../complexity.js'
 import { priceEstimate, requestCost } from '../pricing.js'
 import { LAST_REQUEST_PATH } from '../storage/store.js'
@@ -529,24 +529,24 @@ export class GatewayService {
 
   /** @param {AbortSignal} [signal] @param {boolean} [refresh] */
   async catalog(signal, refresh = false) {
-    const rows = []
     const settings = (await this.store.read()).settings
     const tiers = settings.modelTiers ?? {}
-    for (const adapter of this.registry.list()) {
-      if (!providerEnabled(settings, adapter.id)) continue
+    const groups = await Promise.all(this.registry.list().map(async (adapter) => {
+      if (!providerEnabled(settings, adapter.id)) return []
       const enabled = settings.enabledModels?.[adapter.id]
       const discovered = await this.#cachedModels(adapter.id, 'chat', signal, refresh).catch(() => [])
-      for (const model of discovered) {
+      const rows = discovered.map((model) => {
         const row = catalogRow(adapter, model, 'chat', !Array.isArray(enabled) || enabled.includes(model.id))
         const tier = normalizeTier(tiers[row.id])
-        rows.push(tier ? { ...row, tier } : row)
-      }
-      if (typeof adapter.listMediaModels !== 'function') continue
+        return tier ? { ...row, tier } : row
+      })
+      if (typeof adapter.listMediaModels !== 'function') return rows
       for (const model of await this.#cachedModels(adapter.id, 'media', signal, refresh).catch(() => [])) {
         rows.push(catalogRow(adapter, model, model.capability || 'image', true))
       }
-    }
-    return { data: rows }
+      return rows
+    }))
+    return { data: groups.flat() }
   }
 
   /** @param {string} providerId @param {'chat' | 'media'} kind @param {AbortSignal} [signal] @param {boolean} [refresh] */
@@ -599,13 +599,13 @@ export class GatewayService {
       models.push({ id: `pool/${pool.id}`, object: 'model', owned_by: 'pool', name: pool.id, description: pool.members.join(', ') })
     }
     const enabledModels = state.settings.enabledModels ?? {}
-    for (const adapter of this.registry.list()) {
-      if (!providerEnabled(state.settings, adapter.id)) continue
+    const groups = await Promise.all(this.registry.list().map(async (adapter) => {
+      if (!providerEnabled(state.settings, adapter.id)) return []
       const discovered = await this.#cachedModels(adapter.id, 'chat', signal).catch(() => [])
       const enabled = enabledModels[adapter.id]
-      for (const model of discovered) {
-        if (Array.isArray(enabled) && !enabled.includes(model.id)) continue
-        models.push({
+      return discovered.flatMap((model) => {
+        if (Array.isArray(enabled) && !enabled.includes(model.id)) return []
+        return [{
           id: `${adapter.id}/${model.id}`,
           object: 'model',
           owned_by: adapter.id,
@@ -613,25 +613,24 @@ export class GatewayService {
           description: model.description || undefined,
           context_window: model.contextWindow,
           ...(model.supportsImages !== undefined ? { supports_images: model.supportsImages } : {}),
-        })
-      }
-    }
+        }]
+      })
+    }))
+    models.push(...groups.flat())
     return { object: 'list', data: filterByKeyModels(models, allowedModels) }
   }
 
   async #mediaModels(signal, capability, allowedModels) {
-    const models = []
     const settings = (await this.store.read()).settings
-    for (const adapter of this.registry.list()) {
-      if (!providerEnabled(settings, adapter.id)) continue
-      if (typeof adapter.listMediaModels !== 'function') continue
+    const groups = await Promise.all(this.registry.list().map(async (adapter) => {
+      if (!providerEnabled(settings, adapter.id)) return []
+      if (typeof adapter.listMediaModels !== 'function') return []
       const discovered = await this.#cachedModels(adapter.id, 'media', signal).catch(() => [])
-      for (const model of discovered) {
-        if (model.capability !== capability) continue
-        models.push({ id: `${adapter.id}/${model.id}`, object: 'model', owned_by: adapter.id, name: model.name, capability })
-      }
-    }
-    return { object: 'list', data: filterByKeyModels(models, allowedModels) }
+      return discovered.flatMap((model) => model.capability === capability
+        ? [{ id: `${adapter.id}/${model.id}`, object: 'model', owned_by: adapter.id, name: model.name, capability }]
+        : [])
+    }))
+    return { object: 'list', data: filterByKeyModels(groups.flat(), allowedModels) }
   }
 
   async generateImage(body, signal, allowedModels) {
@@ -671,15 +670,14 @@ export class GatewayService {
   async modelTiers(signal, allowedModels) {
     const state = await this.store.read()
     const tiers = state.settings.modelTiers ?? {}
-    const models = []
-    for (const adapter of this.registry.list()) {
-      if (!providerEnabled(state.settings, adapter.id)) continue
+    const groups = await Promise.all(this.registry.list().map(async (adapter) => {
+      if (!providerEnabled(state.settings, adapter.id)) return []
       const enabled = state.settings.enabledModels?.[adapter.id]
       const discovered = await this.#cachedModels(adapter.id, 'chat', signal).catch(() => [])
-      for (const model of discovered) {
+      return discovered.map((model) => {
         const id = `${adapter.id}/${model.id}`
         const set = normalizeTier(tiers[id])
-        models.push({
+        return {
           id,
           name: model.name || model.id,
           provider: adapter.id,
@@ -691,9 +689,10 @@ export class GatewayService {
           ...(model.supportsTools !== undefined ? { supportsTools: model.supportsTools } : {}),
           ...(model.supportsImages !== undefined ? { supportsImages: model.supportsImages } : {}),
           ...priceFields(id),
-        })
-      }
-    }
+        }
+      })
+    }))
+    const models = groups.flat()
     const visible = filterByKeyModels(models, allowedModels)
     const visibleIds = new Set(visible.map((model) => model.id))
     return {
@@ -738,7 +737,12 @@ export class GatewayService {
   }
 
   async pools() {
-    return { data: (await this.store.read()).pools ?? [] }
+    const data = ((await this.store.read()).pools ?? []).map((pool) => {
+      const ignoreLimits = ignoreLimitsOf(pool)
+      const { ignoreLimit, ...rest } = pool
+      return ignoreLimits.length ? { ...rest, ignoreLimits } : rest
+    })
+    return { data }
   }
 
   async savePool(input) {
@@ -789,10 +793,9 @@ export class GatewayService {
     const remaining = new Map()
     const windows = new Map()
     const tokens = estimateTokens(request)
-    const ignoreLimit = pool.ignoreLimit === true
     for (const member of pool.members) {
       const providerId = member.slice(0, member.indexOf('/'))
-      if (ignoreLimit) remaining.set(member, null)
+      if (memberIgnoresLimit(pool, member)) remaining.set(member, null)
       else {
         const snapshot = await Promise.resolve(this.usage(providerId)).catch(() => undefined)
         remaining.set(member, remainingPercent(snapshot))
@@ -849,7 +852,7 @@ export class GatewayService {
     let members = fitting.filter((member) => member === chosen || open(member))
     if (!members.length) {
       members = fitting.filter((member) => {
-        if (ignoreLimit) return true
+        if (memberIgnoresLimit(pool, member)) return true
         const left = remaining.get(member)
         return left === null || left > 5
       })

@@ -2,6 +2,7 @@ const tabNames = { home: 'Главная', settings: 'Настройки', model
 const providers = document.querySelector('#providers')
 let poolCatalog = []
 let poolMembers = []
+let poolIgnoreLimits = new Set()
 let poolEditingId = null
 let poolDragIndex = -1
 let customProviderList = []
@@ -9,6 +10,7 @@ const requests = document.querySelector('#requests')
 const journalPending = document.querySelector('#journal-pending')
 let journalWatch = false
 let appReady = false
+let loadSeq = 0
 let journalSeq = 0
 let pendingJournal = null
 let journalReleaseTimer = 0
@@ -71,19 +73,34 @@ function applyTheme(theme) {
 /** @type {any} */
 let docsSettingsCache = null
 
+function providersReady() {
+  return [...providers.children].some((node) => node.classList?.contains('provider'))
+}
+
+function showProvidersLoading() {
+  if (providersReady()) return
+  providers.innerHTML = '<p class="text-body-secondary mb-0" data-providers-loading>Загрузка провайдеров…</p>'
+}
+
+function showProvidersError(message) {
+  if (providersReady()) return
+  providers.innerHTML = `<p class="error mb-0" data-providers-error>${escape(message)}</p>`
+}
+
 async function load({ refreshUsage = false } = {}) {
+  const loadId = ++loadSeq
   const seq = ++journalSeq
+  showProvidersLoading()
   const overview = await api('/api/overview')
+  if (loadId !== loadSeq) return
   docsSettingsCache = overview.settings
   const pageBase = `${(location.origin || overview.settings.url).replace(/\/$/, '')}/v1`
   document.querySelector('#base-url').textContent = pageBase
   syncDocsHostControls(overview.settings)
   applyDocsLinks(overview.settings)
-  renderTiersPrompt(overview.settings)
   document.querySelector('#port').value = overview.settings.port
   document.querySelector('#exposure').value = overview.settings.exposure || 'localhost'
   document.querySelector('#api-key-scope').value = overview.settings.apiKeyScope || 'localhost'
-  await renderApiKeys(overview.settings.apiKeys ?? [], overview.keyUsage ?? [])
   document.querySelector('#settings-exposure').value = overview.settings.settingsExposure || 'localhost'
   document.querySelector('#settings-key-scope').value = overview.settings.settingsKeyScope || 'internet'
   document.querySelector('#settings-key').value = overview.settings.settingsKey || ''
@@ -92,7 +109,6 @@ async function load({ refreshUsage = false } = {}) {
   if (seq === journalSeq) syncJournal(overview.requests)
   document.querySelector('#network-note').textContent = networkNote(overview.settings)
   syncSettingsAccess()
-  syncApiKeyScope()
   if (overview.settings.effectivePort && overview.settings.effectivePort !== overview.settings.port) {
     document.querySelector('#port-status').textContent = `Сейчас открыт ${overview.settings.effectivePort}: порт ${overview.settings.port} занят.`
   }
@@ -111,13 +127,18 @@ async function load({ refreshUsage = false } = {}) {
   document.querySelector('#open-connect').onclick = () => openConnect(available)
   limitsSeq += 1
   const usage = api(`/api/usage${refreshUsage ? '?refresh=1' : ''}`).catch((error) => ({ providers: [], error: error.message }))
-  await Promise.all([
+  const cardsReady = Promise.all([
     renderSideLimits(usage),
     ...[...providers.children].map((card, index) => Promise.all([
       fillUsage(card, connected[index], usage),
       fillModels(card, connected[index], refreshUsage),
     ])),
   ])
+  renderTiersPrompt(overview.settings)
+  await renderApiKeys(overview.settings.apiKeys ?? [], overview.keyUsage ?? [])
+  if (loadId !== loadSeq) return
+  syncApiKeyScope()
+  await cardsReady
   if (refreshUsage && document.querySelector('#tab-stats').classList.contains('active')) loadStats({ refresh: true })
 }
 
@@ -1554,6 +1575,11 @@ const poolIcons = {
 function poolModelName(id) {
   return poolCatalog.find((model) => model.id === id)?.name || ''
 }
+function poolIgnoreSet(pool) {
+  if (Array.isArray(pool?.ignoreLimits)) return new Set(pool.ignoreLimits)
+  if (pool?.ignoreLimit) return new Set(pool.members ?? [])
+  return new Set()
+}
 function pluralModels(count) {
   const mod10 = count % 10
   const mod100 = count % 100
@@ -1616,7 +1642,7 @@ function renderPoolPickedRows() {
     row.className = 'list-group-item d-flex align-items-center gap-2 pool-member'
     const name = poolModelName(id)
     const tier = tierBadge(id)
-    row.innerHTML = `<span class="pool-grip" title="Перетащите, чтобы изменить порядок">${poolIcons.grip}</span><span class="text-body-secondary small" style="width:1.25rem">${index + 1}</span><span class="min-w-0 flex-grow-1"><span class="model-with-provider">${providerMark(providerOfModel(id))}<code>${escape(id)}</code></span>${name ? `<small class="d-block text-body-secondary">${escape(name)}</small>` : ''}</span>${tier}<span class="pool-actions"><button type="button" class="btn btn-outline-secondary btn-icon" data-up title="Выше" aria-label="Выше"${index === 0 ? ' disabled' : ''}>${poolIcons.up}</button><button type="button" class="btn btn-outline-secondary btn-icon" data-down title="Ниже" aria-label="Ниже"${index === poolMembers.length - 1 ? ' disabled' : ''}>${poolIcons.down}</button><button type="button" class="btn btn-outline-secondary btn-icon" data-remove title="Убрать" aria-label="Убрать">${poolIcons.remove}</button></span>`
+    row.innerHTML = `<span class="pool-grip" title="Перетащите, чтобы изменить порядок">${poolIcons.grip}</span><span class="text-body-secondary small" style="width:1.25rem">${index + 1}</span><span class="min-w-0 flex-grow-1"><span class="model-with-provider">${providerMark(providerOfModel(id))}<code>${escape(id)}</code></span>${name ? `<small class="d-block text-body-secondary">${escape(name)}</small>` : ''}<label class="form-check pool-ignore mt-1 mb-0"><input class="form-check-input" type="checkbox" data-ignore-limit ${poolIgnoreLimits.has(id) ? 'checked' : ''}><span class="form-check-label small">Игнорировать конец лимита</span></label></span>${tier}<span class="pool-actions"><button type="button" class="btn btn-outline-secondary btn-icon" data-up title="Выше" aria-label="Выше"${index === 0 ? ' disabled' : ''}>${poolIcons.up}</button><button type="button" class="btn btn-outline-secondary btn-icon" data-down title="Ниже" aria-label="Ниже"${index === poolMembers.length - 1 ? ' disabled' : ''}>${poolIcons.down}</button><button type="button" class="btn btn-outline-secondary btn-icon" data-remove title="Убрать" aria-label="Убрать">${poolIcons.remove}</button></span>`
     const grip = row.querySelector('.pool-grip')
     grip.draggable = true
     grip.ondragstart = (event) => {
@@ -1643,8 +1669,13 @@ function renderPoolPickedRows() {
     }
     row.querySelector('[data-up]').onclick = () => movePoolMember(index, index - 1)
     row.querySelector('[data-down]').onclick = () => movePoolMember(index, index + 1)
+    row.querySelector('[data-ignore-limit]').onchange = (event) => {
+      if (event.currentTarget.checked) poolIgnoreLimits.add(id)
+      else poolIgnoreLimits.delete(id)
+    }
     row.querySelector('[data-remove]').onclick = () => {
       poolMembers.splice(index, 1)
+      poolIgnoreLimits.delete(id)
       renderPoolPicked()
       renderPoolMembers()
     }
@@ -1690,11 +1721,11 @@ function openPoolDialog(pool) {
   const form = document.querySelector('#pool-form')
   poolEditingId = pool?.id ?? null
   poolMembers = pool ? [...pool.members] : []
+  poolIgnoreLimits = poolIgnoreSet(pool)
   form.reset()
   form.elements.id.value = pool?.id ?? ''
   const strategy = pool?.strategy === 'first-available' || pool?.strategy === 'by-complexity' ? pool.strategy : 'most-remaining'
   form.elements.strategy.value = strategy
-  form.elements.ignoreLimit.checked = pool?.ignoreLimit === true
   document.querySelector('#pool-classifier').dataset.value = pool?.classifier || ''
   document.querySelector('#pool-dialog-title').textContent = pool ? 'Редактировать пул' : 'Новый пул'
   document.querySelector('#pool-status').textContent = ''
@@ -1719,8 +1750,8 @@ async function loadPools() {
     card.className = 'card shadow-sm pool-card'
     const warn = pool.strategy === 'by-complexity' && !complexityEnabled() ? '<small class="d-block text-warning">Режим выбора по сложности выключен в настройках — пул работает по остатку лимита.</small>' : ''
     const via = pool.strategy === 'by-complexity' && pool.classifier ? ` · ${classifierName[pool.classifier] || pool.classifier}` : ''
-    const ignore = pool.ignoreLimit ? ' · лимит по ошибке модели' : ''
-    card.innerHTML = `<div class="card-body d-flex justify-content-between align-items-start gap-3"><div class="min-w-0"><code>pool/${escape(pool.id)}</code><small class="d-block text-body-secondary">${escape(strategyName[pool.strategy] || pool.strategy)}${escape(via)}${escape(ignore)} · ${pluralModels(pool.members.length)}</small>${warn}<ol class="small text-body-secondary mb-0 mt-2 ps-3">${pool.members.map((id) => `<li><span class="model-with-provider">${providerMark(providerOfModel(id))}<code>${escape(id)}</code></span>${pool.strategy === 'by-complexity' ? ` ${tierBadge(id)}` : ''}</li>`).join('')}</ol></div><div class="d-flex gap-2 flex-none"><button type="button" class="btn btn-outline-secondary btn-icon" data-edit title="Редактировать" aria-label="Редактировать">${poolIcons.pencil}</button><button type="button" class="btn btn-outline-secondary btn-sm" data-delete>Удалить</button></div></div>`
+    const ignored = poolIgnoreSet(pool)
+    card.innerHTML = `<div class="card-body d-flex justify-content-between align-items-start gap-3"><div class="min-w-0"><code>pool/${escape(pool.id)}</code><small class="d-block text-body-secondary">${escape(strategyName[pool.strategy] || pool.strategy)}${escape(via)} · ${pluralModels(pool.members.length)}</small>${warn}<ol class="small text-body-secondary mb-0 mt-2 ps-3">${pool.members.map((id) => `<li><span class="model-with-provider">${providerMark(providerOfModel(id))}<code>${escape(id)}</code></span>${ignored.has(id) ? ' · лимит по ошибке модели' : ''}${pool.strategy === 'by-complexity' ? ` ${tierBadge(id)}` : ''}</li>`).join('')}</ol></div><div class="d-flex gap-2 flex-none"><button type="button" class="btn btn-outline-secondary btn-icon" data-edit title="Редактировать" aria-label="Редактировать">${poolIcons.pencil}</button><button type="button" class="btn btn-outline-secondary btn-sm" data-delete>Удалить</button></div></div>`
     card.querySelector('[data-edit]').onclick = () => openPoolDialog(pool)
     card.querySelector('[data-delete]').onclick = async () => {
       await api(`/api/pools/${encodeURIComponent(pool.id)}`, { method: 'DELETE' })
@@ -1758,7 +1789,7 @@ document.querySelector('#pool-form').onsubmit = async (event) => {
       body: JSON.stringify({
         id: form.get('id'),
         strategy: form.get('strategy'),
-        ignoreLimit: form.get('ignoreLimit') === 'on',
+        ignoreLimits: poolMembers.filter((id) => poolIgnoreLimits.has(id)),
         ...(form.get('strategy') === 'by-complexity' ? { classifier: form.get('classifier') } : {}),
         members: poolMembers,
       }),
@@ -2783,6 +2814,7 @@ showTab(tabFromHash())
 load().catch((error) => {
   const status = document.querySelector('#port-status')
   if (status) status.textContent = error.message
+  showProvidersError(error.message)
 }).finally(() => {
   appReady = true
   if (journalWatch) refreshJournal()
