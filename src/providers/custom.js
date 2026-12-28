@@ -275,13 +275,13 @@ export async function* streamOpenAI(body, signal) {
   }
   if (calls.size) finishReason = 'tool_calls'
   if (usage) {
-    const cacheRead = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? 0
+    const cacheRead = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens
     const actualCost = numberOrNull(usage.cost ?? usage.cost_request)
     yield {
       type: 'usage',
       inputTokens: usage.prompt_tokens ?? 0,
       outputTokens: usage.completion_tokens ?? 0,
-      cacheReadTokens: cacheRead,
+      ...(Number.isFinite(cacheRead) ? { cacheReadTokens: cacheRead } : {}),
       cacheWriteTokens: 0,
       ...(actualCost !== null ? { actualCost, currency: costCurrency(usage) } : {}),
     }

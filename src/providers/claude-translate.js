@@ -78,7 +78,7 @@ async function* sse(body, signal) {
 }
 
 export async function* streamClaude(body, signal) {
-  const tools = new Map(); let inputTokens = 0; let outputTokens = 0; let cacheReadTokens = 0; let cacheWriteTokens = 0; let finishReason = 'stop'; let stopped = false
+  const tools = new Map(); let inputTokens = 0; let outputTokens = 0; let cacheReadTokens; let cacheWriteTokens = 0; let finishReason = 'stop'; let stopped = false
   for await (const raw of sse(body, signal)) {
     if (raw === '[DONE]') continue
     let event
@@ -86,9 +86,9 @@ export async function* streamClaude(body, signal) {
     if (event.type === 'error') throw Object.assign(new Error(event.error?.message || 'Claude stream error'), { code: event.error?.type || 'provider_error', status: event.error?.type === 'overloaded_error' ? 529 : 502 })
     if (event.type === 'message_start') {
       const usage = event.message?.usage ?? {}
-      cacheReadTokens = usage.cache_read_input_tokens ?? 0
+      cacheReadTokens = usage.cache_read_input_tokens ?? undefined
       cacheWriteTokens = usage.cache_creation_input_tokens ?? 0
-      inputTokens = (usage.input_tokens ?? 0) + cacheReadTokens + cacheWriteTokens
+      inputTokens = (usage.input_tokens ?? 0) + (cacheReadTokens ?? 0) + cacheWriteTokens
       outputTokens = usage.output_tokens ?? 0
     }
     if (event.type === 'content_block_start') {
@@ -123,6 +123,6 @@ export async function* streamClaude(body, signal) {
     if (event.type === 'message_stop') { stopped = true; break }
   }
   if (!stopped || tools.size) throw new Error('Claude: truncated event stream')
-  yield { type: 'usage', inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
+  yield { type: 'usage', inputTokens, outputTokens, ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}), cacheWriteTokens }
   yield { type: 'done', finishReason }
 }

@@ -1031,7 +1031,9 @@ export class GatewayService {
         ...(error ? { error: error.slice(0, 300) } : {}),
         request: clip(request.messages.map(messageText).filter(Boolean).join('\n\n')),
         response: clip(answer.join('')),
-        ...(Number.isFinite(inputTokens) ? { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } : {}),
+        ...(Number.isFinite(inputTokens) ? { inputTokens, outputTokens } : {}),
+        ...(Number.isFinite(usage?.cacheReadTokens) && cacheReadTokens >= 0 ? { cacheReadTokens, cacheHit: cacheReadTokens > 0 } : {}),
+        ...(Number.isFinite(usage?.cacheWriteTokens) && cacheWriteTokens >= 0 ? { cacheWriteTokens } : {}),
         ...(actualCost !== null ? { actualCost, actualCurrency } : {}),
         ...(costLabel ? { cost: costLabel } : {}),
       })

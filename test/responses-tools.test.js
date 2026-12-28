@@ -86,6 +86,14 @@ test('SSE function_call events finish as tool_calls and keep empty-args fallback
   assert.deepEqual(translator.push({ type: 'response.output_text.delta', delta: 'late' }), [])
 })
 
+test('Responses usage distinguishes missing cache data from a reported zero', () => {
+  const translate = (details) => new ResponsesStreamTranslator().push({
+    type: 'response.completed', response: { usage: { input_tokens: 3, output_tokens: 1, input_tokens_details: details } },
+  })[0]
+  assert.equal(translate(undefined).cacheReadTokens, undefined)
+  assert.equal(translate({ cached_tokens: 0 }).cacheReadTokens, 0)
+})
+
 test('reasoning that arrives before the function call is replayed on the next turn', () => {
   const translator = new ResponsesStreamTranslator()
   assert.deepEqual(translator.push({ type: 'response.output_item.done', item: { type: 'reasoning', id: 'rs_1', status: 'completed', encrypted_content: 'enc' } }), [])

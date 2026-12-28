@@ -41,7 +41,7 @@ function tabFromHash() {
   return tabNames[name] ? name : 'home'
 }
 
-function showTab(name) {
+function showTab(name, { chatModel = '' } = {}) {
   if (!tabNames[name]) name = 'home'
   if (location.hash !== `#${name}`) history.replaceState(null, '', `${location.pathname}${location.search}#${name}`)
   document.querySelectorAll('[data-tab]').forEach((button) => {
@@ -57,7 +57,7 @@ function showTab(name) {
   if (name === 'settings' && appReady) load().catch(() => undefined)
   if (name === 'models') loadCatalog(false)
   if (name === 'pools') loadPools()
-  if (name === 'chat') loadChatTab()
+  if (name === 'chat') loadChatTab(chatModel)
   if (name === 'stats') loadStats()
   if (journalWatch) refreshJournal()
 }
@@ -233,11 +233,16 @@ function row(request) {
   const card = document.createElement('details')
   card.className = 'card journal shadow-sm'
   card.dataset.id = requestKey(request)
+  const cached = Number.isFinite(request.cacheReadTokens) && request.cacheReadTokens > 0
+    ? formatTokens(request.cacheReadTokens)
+    : ''
+  const cacheLabel = cached ? `Кеш сработал: ${cached} входных токенов из кеша` : ''
+  const cacheIcon = cached ? `<span class="badge rounded-pill d-inline-flex align-items-center text-bg-info" title="${escape(cacheLabel)}"><span class="visually-hidden">${escape(cacheLabel)}</span><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-8l1-8Z"/></svg></span>` : ''
   const facts = [
     Number.isFinite(request.inputTokens) ? `вход ${request.inputTokens}` : '',
     Number.isFinite(request.outputTokens) ? `выход ${request.outputTokens}` : '',
-    request.cacheReadTokens ? `кеш ${request.cacheReadTokens}` : Number.isFinite(request.inputTokens) ? 'кеш не сработал' : '',
-    request.cacheWriteTokens ? `запись кеша ${request.cacheWriteTokens}` : '',
+    cached ? `токенов из кеша: ${cached}` : request.cacheHit === false ? 'без попадания в кеш' : 'нет данных о чтении кеша',
+    request.cacheWriteTokens > 0 ? `запись кеша ${formatTokens(request.cacheWriteTokens)}` : '',
     request.cost ?? '',
     request.durationMs ? `${Math.round(request.durationMs / 100) / 10} с` : '',
   ].filter(Boolean)
@@ -245,7 +250,7 @@ function row(request) {
   const badge = kind === 'ok' ? 'text-bg-success' : 'text-bg-danger'
   const keyName = request.keyLabel ? ` (${request.keyLabel})` : ''
   const requestProvider = providerOfDisplayModel(request.model)
-  card.innerHTML = `<summary class="card-header d-flex align-items-center gap-2">${requestProvider ? providerMark(requestProvider) : ''}<code>${escape(request.model || '—')}${escape(keyName)}</code><span class="text-body-secondary small ms-auto">${new Date(request.started).toLocaleString()}</span><span class="badge ${badge}">${escape(request.status || 'ошибка')}</span></summary><div class="card-body vstack gap-2">${request.error ? `<p class="error mb-0">${escape(request.error)}</p>` : ''}${facts.length ? `<p class="text-body-secondary small mb-0">${escape(facts.join(' · '))}</p>` : ''}${request.request ? `<strong>Запрос</strong><pre>${escape(request.request)}</pre>` : '<p class="text-body-secondary mb-0">Текст этого запроса не сохранён</p>'}${request.response ? `<strong>Ответ</strong><pre>${escape(request.response)}</pre>` : ''}</div>`
+  card.innerHTML = `<summary class="card-header d-flex flex-wrap align-items-center gap-2">${requestProvider ? providerMark(requestProvider) : ''}<code>${escape(request.model || '—')}${escape(keyName)}</code><span class="d-inline-flex align-items-center gap-2 ms-auto"><time class="text-body-secondary small">${new Date(request.started).toLocaleString()}</time>${cacheIcon}<span class="badge ${badge}">${escape(request.status || 'ошибка')}</span></span></summary><div class="card-body vstack gap-2">${request.error ? `<p class="error mb-0">${escape(request.error)}</p>` : ''}${facts.length ? `<p class="text-body-secondary small mb-0">${escape(facts.join(' · '))}</p>` : ''}${request.request ? `<strong>Запрос</strong><pre>${escape(request.request)}</pre>` : '<p class="text-body-secondary mb-0">Текст этого запроса не сохранён</p>'}${request.response ? `<strong>Ответ</strong><pre>${escape(request.response)}</pre>` : ''}</div>`
   return card
 }
 
@@ -603,8 +608,12 @@ function catalogItem(model) {
   const price = model.price?.input
     ? `<span>за 100K</span><div>вход <strong>${escape(model.price.input)}</strong></div><div>выход <strong>${escape(model.price.output)}</strong></div>`
     : model.price?.unit ? `<strong>${escape(model.price.unit)}</strong>` : ''
-  card.innerHTML = `<div class="min-w-0"><strong class="model-with-provider">${providerMark(providerOfModel(model.id), model.provider)}<span>${escape(model.name)}</span></strong><div class="catalog-id"><code>${escape(model.id)}</code><button type="button" class="btn btn-outline-secondary btn-icon" title="Копировать идентификатор" aria-label="Копировать идентификатор"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5h10"/></svg></button></div>${model.description ? `<p class="text-body-secondary small mb-0">${escape(model.description)}</p>` : ''}<div class="tags">${tags.map(([kind, mark, text]) => `<span class="badge rounded-pill ${kind === 'hidden' ? 'text-bg-danger' : 'bg-body-tertiary text-body-secondary border'}">${mark}${escape(text)}</span>`).join('')}</div></div>${price ? `<div class="price-col" title="${escape(model.price.title)}">${price}</div>` : ''}`
-  card.querySelector('button').onclick = (event) => copyText(model.id, event.currentTarget)
+  const chatButton = (model.capability || 'chat') === 'chat'
+    ? `<button type="button" class="btn btn-outline-secondary btn-icon" data-chat title="Открыть в чате" aria-label="Открыть в чате">${icon.chat}</button>`
+    : ''
+  card.innerHTML = `<div class="min-w-0"><strong class="model-with-provider">${providerMark(providerOfModel(model.id), model.provider)}<span>${escape(model.name)}</span></strong><div class="catalog-id"><code>${escape(model.id)}</code><button type="button" class="btn btn-outline-secondary btn-icon" data-copy title="Копировать идентификатор" aria-label="Копировать идентификатор"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5h10"/></svg></button>${chatButton}</div>${model.description ? `<p class="text-body-secondary small mb-0">${escape(model.description)}</p>` : ''}<div class="tags">${tags.map(([kind, mark, text]) => `<span class="badge rounded-pill ${kind === 'hidden' ? 'text-bg-danger' : 'bg-body-tertiary text-body-secondary border'}">${mark}${escape(text)}</span>`).join('')}</div></div>${price ? `<div class="price-col" title="${escape(model.price.title)}">${price}</div>` : ''}`
+  card.querySelector('[data-copy]').onclick = (event) => copyText(model.id, event.currentTarget)
+  card.querySelector('[data-chat]')?.addEventListener('click', () => openModelChat(model.id))
   if (model.capability === 'chat') card.querySelector('.tags').insertAdjacentHTML('afterend', tierSelect(model.id))
   const select = card.querySelector('[data-tier]')
   if (select) select.onchange = () => saveModelTier(model.id, select)
@@ -2823,14 +2832,30 @@ function activeChat() {
   return chatState.chats.find((chat) => chat.id === chatState.activeId) ?? chatState.chats[0]
 }
 
+function newChatId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = new Uint8Array(16)
+  if (typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes)
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+function openModelChat(modelId) {
+  history.pushState(null, '', `${location.pathname}${location.search}#chat`)
+  showTab('chat', { chatModel: modelId })
+}
+
 function createChat(model = '') {
   const chat = {
-    id: crypto.randomUUID(),
+    id: newChatId(),
     title: 'Новый чат',
     model: model || document.querySelector('#chat-model').value || chatModels[0]?.id || '',
     system: '',
     effort: '',
-    cacheKey: `chat_${crypto.randomUUID().replaceAll('-', '')}`,
+    cacheKey: `chat_${newChatId().replaceAll('-', '')}`,
     messages: [],
     updatedAt: Date.now(),
   }
@@ -2871,7 +2896,7 @@ async function loadChatModels(refresh = false) {
     fillChatModels()
     const chat = activeChat()
     const selected = document.querySelector('#chat-model').value
-    if (chat && selected && chat.model !== selected) {
+    if (chat && selected && !chat.model) {
       chat.model = selected
       saveChatState()
     }
@@ -2895,7 +2920,11 @@ function fillChatModels() {
     groups.get(key).push(model)
   }
   const nodes = []
-  if (!chatModels.length) {
+  if (wanted && !chatModelInfo(wanted)) {
+    const unavailable = new Option(`${wanted} · нет в списке`, wanted)
+    unavailable.disabled = true
+    nodes.push(unavailable)
+  } else if (!chatModels.length) {
     const empty = new Option('Нет доступных моделей', '')
     empty.disabled = true
     nodes.push(empty)
@@ -2930,7 +2959,7 @@ function syncChatControls() {
   }
   document.querySelector('#chat-system').value = chat?.system ?? ''
   const busy = chatSending
-  document.querySelector('#chat-send').disabled = busy || !chatModels.length
+  document.querySelector('#chat-send').disabled = busy || !chatModelInfo(document.querySelector('#chat-model').value)
   document.querySelector('#chat-stop').hidden = !busy
   document.querySelector('#chat-input').disabled = busy
 }
@@ -3022,10 +3051,20 @@ function renderChat() {
   renderChatLog()
 }
 
-async function loadChatTab() {
-  renderChat()
+async function loadChatTab(model = '') {
+  try {
+    if (model) {
+      document.querySelector('#chat-model-search').value = ''
+      document.querySelector('#chat-input').value = ''
+      document.querySelector('#chat-status').textContent = ''
+      chatAttach = []
+      renderChatAttach()
+      createChat(model)
+    } else renderChat()
+  } catch (error) {
+    document.querySelector('#chat-status').textContent = error.message
+  }
   await loadChatModels(false)
-  renderChat()
 }
 
 function stopChat() {
@@ -3096,8 +3135,8 @@ async function sendChat() {
   const images = chatAttach.slice()
   if (!chat || chatSending || (!text && !images.length)) return
   const model = document.querySelector('#chat-model').value
-  if (!model) {
-    document.querySelector('#chat-status').textContent = 'Выберите модель'
+  if (!chatModelInfo(model)) {
+    document.querySelector('#chat-status').textContent = 'Выберите доступную модель'
     return
   }
   chat.model = model
@@ -3162,7 +3201,7 @@ document.querySelector('#chat-clear').onclick = () => {
   if (chatSending) stopChat()
   chat.messages = []
   chat.title = 'Новый чат'
-  chat.cacheKey = `chat_${crypto.randomUUID().replaceAll('-', '')}`
+  chat.cacheKey = `chat_${newChatId().replaceAll('-', '')}`
   saveChatState()
   renderChat()
 }

@@ -69,7 +69,9 @@ test('OpenAI stream passes the billed cost from the provider usage', async () =>
 
   const plain = []
   for await (const event of streamOpenAI(sse([{ usage: { prompt_tokens: 1, completion_tokens: 1 } }]))) plain.push(event)
-  assert.equal('actualCost' in plain.find((event) => event.type === 'usage'), false)
+  const plainUsage = plain.find((event) => event.type === 'usage')
+  assert.equal('actualCost' in plainUsage, false)
+  assert.equal('cacheReadTokens' in plainUsage, false)
 })
 
 test('OpenAI body forwards the prompt cache key only when caching is on', () => {

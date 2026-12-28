@@ -22,7 +22,8 @@ class EchoProvider extends BaseProvider {
     const last = request.messages.at(-1)
     yield { type: 'reasoning', text: 'think' }
     yield { type: 'text', text: `${request.model}:${last?.content ?? ''}:${request.reasoningEffort ?? ''}` }
-    yield { type: 'usage', inputTokens: 4, outputTokens: 2 }
+    const cache = last?.content === 'ping' ? { cacheReadTokens: 3 } : last?.content === 'stream' ? { cacheReadTokens: 0, cacheWriteTokens: 2 } : {}
+    yield { type: 'usage', inputTokens: 4, outputTokens: 2, ...cache }
     yield { type: 'done', finishReason: 'stop' }
   }
 }
@@ -77,9 +78,26 @@ test('settings chat talks to a model without the public API key', async () => {
     assert.match(text, /echo:stream:/)
     assert.match(text, /\[DONE\]/)
 
+    const noCacheData = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'grok/echo', messages: [{ role: 'user', content: 'unknown' }] }),
+    })
+    assert.equal(noCacheData.status, 200)
+    await noCacheData.json()
+
     const journal = await (await fetch(`${base}/api/journal`)).json()
-    assert.equal(journal.requests[0].keyLabel, 'Чат')
-    assert.equal(journal.requests[0].status, 'ok')
+    const [unknown, miss, hit] = journal.requests
+    assert.equal(unknown.keyLabel, 'Чат')
+    assert.equal(unknown.status, 'ok')
+    assert.equal(unknown.inputTokens, 4)
+    assert.equal(unknown.cacheHit, undefined)
+    assert.equal(unknown.cacheReadTokens, undefined)
+    assert.equal(miss.cacheHit, false)
+    assert.equal(miss.cacheReadTokens, 0)
+    assert.equal(miss.cacheWriteTokens, 2)
+    assert.equal(hit.cacheHit, true)
+    assert.equal(hit.cacheReadTokens, 3)
   } finally {
     server.close()
   }
