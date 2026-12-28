@@ -216,6 +216,24 @@ test('Cursor catalog stays short until showAllModels is on', async () => {
   assert.deepEqual((await api.listModels()).map((model) => model.id), ['claude-opus-5-5', 'hidden-variant'])
 })
 
+test('Cursor usage keeps Auto quota and Cursor API keeps API quota', async () => {
+  const session = { accessToken: 'token', refreshToken: 'refresh', expiresAt: Date.now() + 3_600_000, accountKey: 'a' }
+  const state = { accounts: { cursor: { default: 'a', accounts: { a: session } } }, settings: {} }
+  const provider = new CursorProvider({ read: async () => state, update: async () => {} })
+  provider.fetch = async (url) => ({
+    ok: true,
+    json: async () => String(url).includes('GetPlanInfo')
+      ? { planInfo: { planName: 'Pro', billingCycleEnd: 1_800_000_000 } }
+      : { billingCycleEnd: 1_800_000_000, planUsage: { autoPercentUsed: 12, apiPercentUsed: 40 } },
+  })
+  const auto = await provider.usage()
+  const api = await new CursorApiProvider(provider).usage()
+  assert.deepEqual(auto.windows.map((window) => window.scope), ['Auto'])
+  assert.equal(auto.windows[0].usedPercent, 12)
+  assert.deepEqual(api.windows.map((window) => window.scope), ['API'])
+  assert.equal(api.windows[0].usedPercent, 40)
+})
+
 test('Cursor models split Auto and API quota pools', () => {
   assert.equal(cursorQuotaPool({ id: 'default' }), 'auto')
   assert.equal(cursorQuotaPool({ id: 'grok-4.7', vendorId: 'MODEL_VENDOR_ID_CURSOR' }), 'auto')

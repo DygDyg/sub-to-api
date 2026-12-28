@@ -118,9 +118,8 @@ export class CursorProvider extends SessionProvider {
     ])
     if (!period.ok) return { supported: true, windows: [], error: `HTTP ${period.status}`, fetchedAt: Date.now() }
     const snapshot = parseCursorUsage(period.payload, plan?.payload)
-    if (pool === 'api') return { ...snapshot, windows: snapshot.windows.filter((window) => window.scope === 'API' || !window.scope) }
-    if (pool === 'auto') return snapshot
-    return snapshot
+    const scope = pool === 'api' ? 'API' : 'Auto'
+    return { ...snapshot, windows: snapshot.windows.filter((window) => window.scope === scope || !window.scope) }
   }
 
   async *streamWithSession(request, session) {
