@@ -705,6 +705,7 @@ const limitsViewLabels = {
   reset: 'Время до сброса лимита',
   balance: 'Баланс счёта',
   notes: 'Примечания: откуда взят остаток, ошибки',
+  hideFromLimits: 'Скрыть из боковой панели «Лимиты»',
 }
 const defaultLimitsView = Object.fromEntries(limitsViewKeys.map((key) => [key, true]))
 
@@ -732,6 +733,7 @@ function limitsViewFor(providerId) {
   for (const source of [limitsViewStore.default, override]) {
     for (const key of limitsViewKeys) if (typeof source?.[key] === 'boolean') view[key] = source[key]
   }
+  view.hideFromLimits = providerKindOf(providerId) === 'qwen-code' && override?.hideFromLimits === true
   return view
 }
 
@@ -741,7 +743,8 @@ function saveLimitsView() {
 
 function limitsViewSpoiler(providerId) {
   const view = limitsViewFor(providerId)
-  const switches = limitsViewKeys.map((key) => `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-limits-view="${key}" ${view[key] ? 'checked' : ''}><span class="form-check-label small">${escape(limitsViewLabels[key])}</span></label>`).join('')
+  const keys = providerKindOf(providerId) === 'qwen-code' ? [...limitsViewKeys, 'hideFromLimits'] : limitsViewKeys
+  const switches = keys.map((key) => `<label class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-limits-view="${key}" ${view[key] ? 'checked' : ''}><span class="form-check-label small">${escape(limitsViewLabels[key])}</span></label>`).join('')
   const hasOverride = Boolean(limitsViewStore.providers[providerId])
   const scope = providerId
     ? `Галочки действуют только на этого провайдера. <button type="button" class="btn btn-link btn-sm p-0 align-baseline small" data-limits-view-reset ${hasOverride ? '' : 'disabled'}>Сбросить к общим</button>`
@@ -857,7 +860,11 @@ async function renderSideLimits(usageRequest) {
     sideLimitsUpdated.removeAttribute('title')
   }
   scheduleLimitsRefresh()
-  const rows = (payload.providers ?? []).map((provider) => ({ ...provider, usage: provider.usage ?? {} })).filter(({ id, usage }) => usage.paymentBlocked || manualSubscriptionProviders.has(providerKindOf(id)) || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription)
+  const rows = (payload.providers ?? [])
+    .map((provider) => ({ ...provider, usage: provider.usage ?? {} }))
+    .filter(({ id, usage }) => !limitsViewFor(id).hideFromLimits && (
+      usage.paymentBlocked || manualSubscriptionProviders.has(providerKindOf(id)) || usage.windows?.length || usage.balance || usage.balanceNote || usage.notice || usage.subscription
+    ))
   const signature = JSON.stringify([limitsViewStore, rows.map(({ id, label, usage, subscriptionDate }) => [id, label, usage.windows, usage.balance, usage.balanceNote, usage.notice, usage.subscription, usage.paymentBlocked, manualSubscriptionProviders.has(providerKindOf(id)) ? usage.plan : undefined, subscriptionDate])])
   sideLimits.hidden = false
   sideLimitRows.hidden = !rows.length
